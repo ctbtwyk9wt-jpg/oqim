@@ -12,7 +12,7 @@ from oqim.risk import RiskModel, supplier_weights
 def fitted(deals):
     """Planted signal: newcomers with deep discounts fail more often."""
     x = build_features(deals)
-    z = -3 + 4 * x["discount"] - 0.4 * np.log1p(x["prior_wins"])
+    z = -3 + 4 * x["discount"] - 0.4 * np.log1p(x["wins"])
     y = (np.random.default_rng(1).random(len(x)) < 1 / (1 + np.exp(-z))).astype(float)
     a, b = int(len(x) * 0.6), int(len(x) * 0.8)
     w = supplier_weights(deals.supplier[:a])
@@ -45,7 +45,7 @@ def test_saved_model_gives_the_same_answers(fitted, tmp_path):
 def test_a_model_for_other_features_is_refused(fitted, tmp_path):
     fitted[0].save(tmp_path)
     meta = tmp_path / "calibration.json"
-    meta.write_text(meta.read_text().replace("prior_wins", "something_else"))
+    meta.write_text(meta.read_text().replace("wins", "something_else"))
     with pytest.raises(ValueError, match="different feature list"):
         RiskModel.load(tmp_path)
 
@@ -53,7 +53,7 @@ def test_a_model_for_other_features_is_refused(fitted, tmp_path):
 def test_reasons_agree_with_the_direction_of_the_effect(fitted):
     model, x, _ = fitted
     text = {f.name: f for f in FEATURES}
-    for reasons in model.explain(x[x.prior_wins > 0].head(20)):
+    for reasons in model.explain(x[x.wins > 0].head(20)):
         assert 1 <= len(reasons) <= 3
         for r in reasons:
             assert r.text == (text[r.feature].raises if r.effect > 0 else text[r.feature].lowers)
@@ -61,9 +61,9 @@ def test_reasons_agree_with_the_direction_of_the_effect(fitted):
 
 def test_a_newcomer_is_not_described_as_if_it_had_a_history(fitted):
     model, x, _ = fitted
-    newcomers = x[x.prior_wins == 0]
+    newcomers = x[x.wins == 0]
     texts = {r.text for reasons in model.explain(newcomers, top=len(FEATURES)) for r in reasons}
-    for name in ("days_since_last", "size_jump", "load_90d", "prior_discount"):
+    for name in ("idle_days", "size_jump", "category_share", "usual_discount"):
         f = next(f for f in FEATURES if f.name == name)
         assert f.missing and not {f.raises, f.lowers} & texts
 

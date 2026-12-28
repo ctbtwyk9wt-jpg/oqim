@@ -17,7 +17,7 @@ DSN = os.environ.get("OQIM_TEST_DSN", "postgresql://oqim:oqim@localhost:5432/oqi
 @pytest.fixture(scope="module")
 def client(deals):
     x = build_features(deals)
-    p = 0.002 + 0.4 * (x["discount"] > 0.4) * (x["prior_wins"] < 5)
+    p = 0.002 + 0.4 * (x["discount"] > 0.4) * (x["wins"] < 5)
     y = (np.random.default_rng(3).random(len(x)) < p).astype(float)
     model = RiskModel.train(x[:4000], y[:4000], np.ones(4000), x[4000:], y[4000:], rounds=60)
     with psycopg.connect(DSN, autocommit=True) as conn:

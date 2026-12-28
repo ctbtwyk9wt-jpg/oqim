@@ -1,4 +1,8 @@
-"""Point-in-time features: a deal only sees deals with a strictly earlier timestamp."""
+"""Point-in-time features: a deal only sees deals with a strictly earlier timestamp.
+
+History is limited to the previous year. Without a limit "number of past wins" would mean one thing in
+2023, when the feed is a year old, and another in 2026, and the model would learn the age of the feed.
+"""
 
 from __future__ import annotations
 
@@ -6,6 +10,9 @@ from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
+
+YEAR, QUARTER = (np.timedelta64(d, "D").astype("timedelta64[ns]").astype("int64") for d in (365, 90))
+DAY = YEAR / 365
 
 
 @dataclass(frozen=True)
@@ -23,66 +30,39 @@ class Feature:
 
 
 FEATURES = [
-    Feature("discount", 1, "Bid far below the starting price", "Price is close to the starting price"),
-    Feature("discount_gap", 1, "Cut the price more than usual for this category", "Usual price cut for this category"),
+    Feature("discount", 0, "Price cut in this contract", "Price cut in this contract"),
+    Feature("discount_gap", 0, "Price cut unlike others in this category", "Usual price cut for this category"),
     Feature("log_price", 0, "Contract size", "Contract size"),
-    Feature("bids", 0, "Bidding was unusually intense", "Bidding was calm"),
+    Feature("bids", 0, "How contested the auction was", "How contested the auction was"),
     Feature("is_budget", 0, "Type of customer", "Type of customer"),
-    Feature("prior_wins", -1, "Few completed state contracts", "Long record of state contracts"),
-    Feature("prior_value_log", -1, "Small total volume so far", "Large total volume so far"),
-    Feature("days_since_first", -1, "New to state procurement", "Years of experience in procurement"),
-    Feature("days_since_last", 0, "Long pause since the last contract", "Works regularly", "First state contract"),
+    Feature("wins", 0, "Number of contracts in the last year", "Number of contracts in the last year"),
+    Feature("value_log", 0, "Contract volume in the last year", "Contract volume in the last year"),
+    Feature("tenure_days", 0, "Time since its first contract of the year", "Time since its first contract of the year"),
+    Feature("idle_days", 0, "Pause since the last contract", "Works regularly", "First contract in a year"),
     Feature(
-        "size_jump",
-        1,
-        "Much larger than anything it has delivered",
-        "Similar in size to past contracts",
-        "No past contract to compare the size with",
+        "size_jump", 0, "Size against past contracts", "Size against past contracts", "No contract in a year"
     ),
-    Feature("wins_90d", 0, "Many contracts taken at once", "Workload looks manageable"),
-    Feature(
-        "load_90d",
-        1,
-        "Recent workload is high for its record",
-        "Recent workload fits its record",
-        "No record to compare the workload with",
-    ),
-    Feature("prior_customers", -1, "Has served few customers", "Has served many customers"),
-    Feature("new_category", 0, "First contract in this category", "Has worked in this category"),
-    Feature("pair_wins", 0, "No history with this customer", "This customer has hired it before"),
-    Feature(
-        "prior_discount",
-        1,
-        "Habitually bids far below the start price",
-        "Historically moderate price cuts",
-        "No bidding history yet",
-    ),
+    Feature("wins_quarter", 0, "Contracts taken in the last 90 days", "Contracts taken in the last 90 days"),
+    Feature("customers", 0, "Number of different customers", "Number of different customers"),
+    Feature("category_share", 0, "Experience in this category", "Experience in this category", "No contract in a year"),
+    Feature("categories", 0, "Works in many unrelated categories", "Focused on few categories"),
+    Feature("pair_wins", 0, "History with this customer", "History with this customer"),
+    Feature("usual_discount", 0, "Its usual price cuts", "Its usual price cuts", "No contract in a year"),
     Feature("tin_newness", -1, "Recently registered company", "Registered long ago", "Registration age unknown"),
 ]
 FEATURE_NAMES = [f.name for f in FEATURES]
 
 
-def _before(df: pd.DataFrame, by: list[str], value: pd.Series, how: str) -> pd.Series:
-    """Cumulative ``how`` of ``value`` inside each group, over rows with a strictly earlier ``ts``."""
-    keys = [df[k] for k in by]
-    running = getattr(value.groupby(keys, sort=False), f"cum{how}")()
-    earlier = running.groupby(keys, sort=False).shift(1)
-    # Rows of a group that share a timestamp all take the value the first of them saw. Not
-    # ``transform("first")``: it skips NaN and would leak a sibling's value into a first deal.
-    position = pd.Series(np.arange(len(df)), index=df.index)
-    first = position.groupby([*keys, df["ts"]], sort=False).transform("min")
-    return pd.Series(earlier.to_numpy()[first.to_numpy()], index=df.index)
-
-
-def _window_before(df: pd.DataFrame, value: pd.Series, days: int) -> np.ndarray:
-    """Sum of ``value`` over the supplier's deals in ``[ts - days, ts)``."""
-    out = np.zeros(len(df))
-    ts = df["ts"].to_numpy("datetime64[ns]").astype("int64")
-    val, width = value.to_numpy(float), days * 86_400 * 10**9
-    for idx in df.groupby("supplier", sort=False).indices.values():
+def _category_discount(deals: pd.DataFrame, ts: np.ndarray) -> np.ndarray:
+    """Mean discount in the deal's category over the previous year."""
+    out = np.full(len(deals), np.nan)
+    discount = deals["discount"].to_numpy()
+    for idx in deals.groupby("category", sort=False).indices.values():
         t = ts[idx]
-        total = np.concatenate([[0.0], np.cumsum(val[idx])])
-        out[idx] = total[np.searchsorted(t, t, "left")] - total[np.searchsorted(t, t - width, "left")]
+        total = np.concatenate([[0.0], np.cumsum(discount[idx])])
+        lo, hi = np.searchsorted(t, t - YEAR), np.searchsorted(t, t)
+        n = hi - lo
+        out[idx] = np.where(n > 0, (total[hi] - total[lo]) / np.maximum(n, 1), np.nan)
     return out
 
 
@@ -90,41 +70,37 @@ def build_features(deals: pd.DataFrame) -> pd.DataFrame:
     """``deals`` must come from ``clean_deals``, sorted by time. The index is preserved."""
     if not deals["ts"].is_monotonic_increasing:
         raise ValueError("deals must be sorted by ts")
-    one = pd.Series(1.0, index=deals.index)
-    sup = ["supplier"]
-    x = pd.DataFrame(index=deals.index)
-    for col in ("discount", "log_price", "bids", "is_budget"):
-        x[col] = deals[col].astype(float)
+    ts = deals["ts"].to_numpy("datetime64[ns]").astype("int64")
+    price, log_price, discount = (deals[c].to_numpy(float) for c in ("price", "log_price", "discount"))
+    customer, category = (pd.factorize(deals[c])[0] for c in ("customer", "category"))
+    f = {name: np.full(len(deals), np.nan) for name in FEATURE_NAMES}
 
-    cat_n = _before(deals, ["category"], one, "sum")
-    x["discount_gap"] = deals["discount"] - _before(deals, ["category"], deals["discount"], "sum") / cat_n
+    for idx in deals.groupby("supplier", sort=False).indices.values():
+        t = ts[idx]
+        # Row i sees rows lo[i]:hi[i] of its supplier. "left" keeps deals of the same moment out.
+        lo, hi, recent = (np.searchsorted(t, v, "left") for v in (t - YEAR, t, t - QUARTER))
+        for i, row in enumerate(idx):
+            past = idx[lo[i] : hi[i]]
+            n = len(past)
+            f["wins"][row] = n
+            f["wins_quarter"][row] = hi[i] - recent[i]
+            f["value_log"][row] = np.log10(1 + price[past].sum())
+            f["customers"][row] = len(set(customer[past].tolist()))
+            f["categories"][row] = len(set(category[past].tolist()))
+            f["pair_wins"][row] = np.count_nonzero(customer[past] == customer[row])
+            f["tenure_days"][row] = 0.0
+            if n:
+                f["tenure_days"][row] = (ts[row] - ts[past[0]]) / DAY
+                f["idle_days"][row] = (ts[row] - ts[past[-1]]) / DAY
+                f["size_jump"][row] = log_price[row] - log_price[past].max()
+                f["usual_discount"][row] = discount[past].mean()
+                f["category_share"][row] = np.count_nonzero(category[past] == category[row]) / n
 
-    wins = _before(deals, sup, one, "sum").fillna(0)
-    value = _before(deals, sup, deals["price"], "sum").fillna(0)
-    x["prior_wins"] = wins
-    x["prior_value_log"] = np.log10(1 + value)
-    x["prior_discount"] = _before(deals, sup, deals["discount"], "sum") / wins.replace(0, np.nan)
-    x["size_jump"] = deals["log_price"] - _before(deals, sup, deals["log_price"], "max")
-
-    seconds = pd.Series(deals["ts"].to_numpy("datetime64[s]").astype("int64").astype(float), index=deals.index)
-    x["days_since_first"] = ((seconds - _before(deals, sup, seconds, "min")) / 86_400).fillna(0)
-    x["days_since_last"] = (seconds - _before(deals, sup, seconds, "max")) / 86_400
-
-    x["wins_90d"] = _window_before(deals, one, 90)
-    recent = _window_before(deals, deals["price"], 90)
-    months = (x["days_since_first"] / 30).clip(lower=1)
-    x["load_90d"] = np.log10(1 + recent + deals["price"]) - np.log10(1 + 3 * value / months)
-    x.loc[wins == 0, "load_90d"] = np.nan
-
-    for name, col in (("prior_customers", "customer"), ("new_category", "category")):
-        first = (~deals.duplicated(["supplier", col])).astype(float)
-        x[name] = _before(deals, sup, first, "sum").fillna(0)
-    seen_category = _before(deals, ["supplier", "category"], one, "sum")
-    x["new_category"] = seen_category.isna().astype(float)
-    x["pair_wins"] = _before(deals, ["supplier", "customer"], one, "sum").fillna(0)
-
+    f["discount"], f["log_price"] = discount, log_price
+    f["discount_gap"] = discount - _category_discount(deals, ts)
+    f["bids"], f["is_budget"] = deals["bids"].to_numpy(float), deals["is_budget"].to_numpy(float)
     # Company TINs look sequential, so the distance to the newest TIN seen so far is a rough age.
     tin = pd.to_numeric(deals["supplier_tin"], errors="coerce").astype(float)
     company = tin.where(tin.between(200_000_000, 399_999_999))
-    x["tin_newness"] = (company.cummax().ffill() - company) / 1e6
-    return x[FEATURE_NAMES]
+    f["tin_newness"] = ((company.cummax().ffill() - company) / 1e6).to_numpy()
+    return pd.DataFrame(f, index=deals.index)

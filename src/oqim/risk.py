@@ -74,6 +74,15 @@ class RiskModel:
             raise ValueError("the model ranks the calibration slice backwards; do not use it")
         return model
 
+    def recalibrate(self, x: pd.DataFrame, y: np.ndarray) -> RiskModel:
+        """The same ranking with the overall level moved to match ``y`` (a change in the base rate)."""
+        z = self.slope * self._raw(x)
+        lo, hi = -30.0, 30.0
+        for _ in range(60):  # the mean prediction grows with the intercept, so bisection is enough
+            mid = (lo + hi) / 2
+            lo, hi = (mid, hi) if np.mean(1 / (1 + np.exp(-(z + mid)))) < np.mean(y) else (lo, mid)
+        return RiskModel(self.booster, self.slope, (lo + hi) / 2)
+
     def _raw(self, x: pd.DataFrame) -> np.ndarray:
         return np.asarray(self.booster.predict(x[FEATURE_NAMES], raw_score=True), dtype=float)
 
@@ -112,7 +121,7 @@ class RiskModel:
 # --- baselines the model has to beat ------------------------------------------------------------
 def rule_score(x: pd.DataFrame) -> np.ndarray:
     """What a cautious credit officer would do by hand: newcomers with a deep price cut come first."""
-    newcomer = 1 / (1 + x["prior_wins"])
+    newcomer = 1 / (1 + x["wins"])
     return (newcomer + x["discount"].clip(0, 1) + 0.5 * x["size_jump"].fillna(1).clip(0, 2)).to_numpy(float)
 
 

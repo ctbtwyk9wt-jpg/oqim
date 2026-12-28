@@ -47,23 +47,30 @@ def test_deals_signed_at_the_same_moment_do_not_see_each_other(raw):
     twins = raw.head(3).copy()
     twins["deal_date"], twins["provider_inn"] = "2024-01-01T10:00:00", "300000001"
     x = build_features(clean_deals(twins))
-    assert x["prior_wins"].tolist() == [0, 0, 0] and x["wins_90d"].tolist() == [0, 0, 0]
+    assert x["wins"].tolist() == [0, 0, 0] and x["wins_quarter"].tolist() == [0, 0, 0]
+    assert x["idle_days"].isna().all() and x["size_jump"].isna().all()
 
 
-def test_history_matches_a_plain_loop(deals):
+def test_history_matches_plain_filtering(deals):
     x = build_features(deals)
-    for i in np.random.default_rng(0).choice(len(deals), 60, replace=False):
+    for i in np.random.default_rng(0).choice(len(deals), 80, replace=False):
         d = deals.iloc[i]
-        past = deals[(deals.supplier == d.supplier) & (deals.ts < d.ts)]
-        recent = past[past.ts >= d.ts - pd.Timedelta(days=90)]
-        assert x.prior_wins[i] == len(past)
-        assert x.wins_90d[i] == len(recent)
-        assert x.prior_customers[i] == past.customer.nunique()
-        assert x.new_category[i] == float(d.category not in set(past.category))
-        assert x.pair_wins[i] == (past.customer == d.customer).sum()
-        if len(past):
-            assert x.size_jump[i] == pytest.approx(d.log_price - past.log_price.max())
-            assert x.prior_discount[i] == pytest.approx(past.discount.mean())
+        year = deals[(deals.supplier == d.supplier) & (deals.ts < d.ts) & (deals.ts >= d.ts - pd.Timedelta(days=365))]
+        assert x.wins[i] == len(year)
+        assert x.wins_quarter[i] == (year.ts >= d.ts - pd.Timedelta(days=90)).sum()
+        assert (x.customers[i], x.categories[i]) == (year.customer.nunique(), year.category.nunique())
+        assert x.pair_wins[i] == (year.customer == d.customer).sum()
+        peers = deals[(deals.category == d.category) & (deals.ts < d.ts) & (deals.ts >= d.ts - pd.Timedelta(days=365))]
+        if len(peers):
+            assert x.discount_gap[i] == pytest.approx(d.discount - peers.discount.mean())
+        if len(year):
+            assert x.idle_days[i] == pytest.approx((d.ts - year.ts.max()) / pd.Timedelta(days=1))
+            assert x.tenure_days[i] == pytest.approx((d.ts - year.ts.min()) / pd.Timedelta(days=1))
+            assert x.size_jump[i] == pytest.approx(d.log_price - year.log_price.max())
+            assert x.usual_discount[i] == pytest.approx(year.discount.mean())
+            assert x.category_share[i] == pytest.approx((year.category == d.category).mean())
+        else:
+            assert x.loc[i, ["idle_days", "size_jump", "usual_discount", "category_share"]].isna().all()
 
 
 def test_labels_cover_only_unflagged_companies_in_the_year_before_the_wave():
