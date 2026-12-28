@@ -1,0 +1,23 @@
+{
+  "slope": 1.1865969644948213,
+  "intercept": -1.8990758003143418,
+  "features": [
+    "discount",
+    "discount_gap",
+    "log_price",
+    "bids",
+    "is_budget",
+    "wins",
+    "value_log",
+    "tenure_days",
+    "idle_days",
+    "size_jump",
+    "wins_quarter",
+    "customers",
+    "category_share",
+    "categories",
+    "pair_wins",
+    "usual_discount",
+    "tin_newness"
+  ]
+}

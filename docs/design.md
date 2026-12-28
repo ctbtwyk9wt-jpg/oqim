@@ -61,7 +61,11 @@ A mobile app, crypto, a marketplace of investors, real lending, naming real comp
    | Tax-risk list | 9,536 companies with dates; 1,320 of the 1,321 flags of the second wave were set by one batch job within an hour, so the date does not depend on what the company was doing | **Used** |
 4. **The database enforces uniqueness.** The double-financing guard is a unique index on a normalised
    contract fingerprint, not an `if` in application code.
-5. **Python and PostgreSQL only.** No queue or extra store until a measurement asks for one.
+5. **The model does not have the last word.** It knows about tax risk only, and new companies are almost never on that
+   list. So the supplier's record decides separately: no contract in the last year means a person decides, and an advance
+   is never larger than the largest contract the supplier won in that year. Added after the demo offered its best
+   terms to a company with no history.
+6. **Python and PostgreSQL only.** No queue or extra store until a measurement asks for one.
 
 ## Limits
 
@@ -72,3 +76,5 @@ A mobile app, crypto, a marketplace of investors, real lending, naming real comp
 - Only winners of completed auctions are public. The model never sees companies that lost.
 - Pricing parameters (expected loss after a flag, cost of capital) are assumptions, kept in one place (`Terms`) and
   fixed before the test results were seen.
+
+Results and known weaknesses are in the [model card](model-card.md).

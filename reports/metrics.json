@@ -1,0 +1,270 @@
+{
+  "deals_total": 227297,
+  "sets": {
+    "fit": {
+      "from": "2022-01-18",
+      "to": "2023-01-17",
+      "rows": 3362,
+      "suppliers": 3362,
+      "flagged_suppliers": 911
+    },
+    "calibration": {
+      "from": "2022-01-18",
+      "to": "2023-01-17",
+      "rows": 1057,
+      "suppliers": 1057,
+      "flagged_suppliers": 304
+    },
+    "test": {
+      "from": "2023-06-26",
+      "to": "2024-06-24",
+      "rows": 2759,
+      "suppliers": 2759,
+      "flagged_suppliers": 140
+    }
+  },
+  "ranking": {
+    "model": {
+      "roc_auc": {
+        "value": 0.8458981072383135,
+        "ci95": [
+          0.8180438962526592,
+          0.8693715908471062
+        ]
+      },
+      "pr_auc": {
+        "value": 0.2467101728477191,
+        "ci95": [
+          0.19306558737124171,
+          0.31463484804562486
+        ]
+      },
+      "recall_top_5pct": {
+        "value": 0.2714285714285714,
+        "ci95": [
+          0.20714285714285716,
+          0.34285714285714286
+        ]
+      },
+      "recall_top_10pct": {
+        "value": 0.45714285714285713,
+        "ci95": [
+          0.37857142857142856,
+          0.5323214285714284
+        ]
+      }
+    },
+    "logistic": {
+      "roc_auc": {
+        "value": 0.8380216003927343,
+        "ci95": [
+          0.8079847133584247,
+          0.8634072437680684
+        ]
+      },
+      "pr_auc": {
+        "value": 0.22527331331063338,
+        "ci95": [
+          0.1744796110394981,
+          0.2929456770331224
+        ]
+      },
+      "recall_top_5pct": {
+        "value": 0.2642857142857143,
+        "ci95": [
+          0.19285714285714287,
+          0.32142857142857145
+        ]
+      },
+      "recall_top_10pct": {
+        "value": 0.42857142857142855,
+        "ci95": [
+          0.35,
+          0.5
+        ]
+      }
+    },
+    "age": {
+      "roc_auc": {
+        "value": 0.7864561173839525,
+        "ci95": [
+          0.7551254568264878,
+          0.815563942071674
+        ]
+      },
+      "pr_auc": {
+        "value": 0.12997766483170117,
+        "ci95": [
+          0.11174513539301821,
+          0.16039162213385535
+        ]
+      },
+      "recall_top_5pct": {
+        "value": 0.15,
+        "ci95": [
+          0.1,
+          0.2
+        ]
+      },
+      "recall_top_10pct": {
+        "value": 0.32142857142857145,
+        "ci95": [
+          0.2357142857142857,
+          0.38571428571428573
+        ]
+      }
+    },
+    "rule": {
+      "roc_auc": {
+        "value": 0.4360006545573556,
+        "ci95": [
+          0.3912534091528937,
+          0.4810113592974417
+        ]
+      },
+      "pr_auc": {
+        "value": 0.04423519214750908,
+        "ci95": [
+          0.03985635498539982,
+          0.053552151755481336
+        ]
+      },
+      "recall_top_5pct": {
+        "value": 0.05714285714285714,
+        "ci95": [
+          0.02142857142857143,
+          0.0966071428571427
+        ]
+      },
+      "recall_top_10pct": {
+        "value": 0.08571428571428572,
+        "ci95": [
+          0.04285714285714286,
+          0.14285714285714285
+        ]
+      }
+    }
+  },
+  "robustness": {
+    "suppliers_never_seen_in_training": {
+      "suppliers": 1992,
+      "flagged": 54,
+      "roc_auc": 0.8369453044375644
+    },
+    "suppliers_seen_in_training": {
+      "suppliers": 767,
+      "flagged": 86,
+      "roc_auc": 0.7921661031998088
+    },
+    "roc_auc_among_companies_of_the_same_age": 0.7641317520775623,
+    "roc_auc_with_shuffled_training_labels": 0.4902359133802433
+  },
+  "calibration": {
+    "as_trained": {
+      "predicted_rate": 0.2539041646180853,
+      "observed_rate": 0.050743022834360274,
+      "expected_calibration_error": 0.203161141783725
+    },
+    "after_base_rate_update": {
+      "predicted_rate": 0.05108079214789979,
+      "observed_rate": 0.050743022834360274,
+      "expected_calibration_error": 0.008578883995169357
+    }
+  },
+  "policy": {
+    "terms": {
+      "fee": 0.04,
+      "funding_cost": 0.18,
+      "term_days": 60,
+      "loss_given_flag": 0.15,
+      "advance_rates": [
+        0.7,
+        0.5,
+        0.3
+      ],
+      "break_even": 0.05479452054794523
+    },
+    "model_alone": {
+      "approve": {
+        "share": 0.711127220007249,
+        "flagged": 0.016819571865443424
+      },
+      "decline": {
+        "share": 0.288872779992751,
+        "flagged": 0.1342534504391468
+      },
+      "profit_uzs": 302000871.5995234
+    },
+    "model_and_track_record": {
+      "approve": {
+        "share": 0.5219282348677057,
+        "flagged": 0.01597222222222222
+      },
+      "review": {
+        "share": 0.1891989851395433,
+        "flagged": 0.019157088122605363
+      },
+      "decline": {
+        "share": 0.288872779992751,
+        "flagged": 0.1342534504391468
+      },
+      "profit_uzs": 126514864.51354527
+    },
+    "advance_to_everyone_profit_uzs": -800084587.6838014,
+    "best_profit_at_a_flat_advance_uzs": {
+      "model": 466905388.10162663,
+      "logistic": 479094878.66895854,
+      "age": 475362577.4699507,
+      "rule": 57356022.04004059
+    }
+  },
+  "drift_psi": {
+    "usual_discount": 0.148,
+    "bids": 0.138,
+    "discount": 0.135,
+    "tenure_days": 0.102,
+    "tin_newness": 0.092,
+    "discount_gap": 0.046,
+    "idle_days": 0.032,
+    "log_price": 0.024,
+    "value_log": 0.019,
+    "category_share": 0.013,
+    "size_jump": 0.012,
+    "categories": 0.006,
+    "customers": 0.006,
+    "wins": 0.005,
+    "wins_quarter": 0.004,
+    "pair_wins": 0.003,
+    "is_budget": 0.001
+  },
+  "importance_gain": {
+    "tin_newness": 4715.478,
+    "value_log": 2365.402,
+    "log_price": 1442.298,
+    "tenure_days": 985.391,
+    "categories": 772.755,
+    "category_share": 744.897,
+    "usual_discount": 458.348,
+    "discount_gap": 260.593,
+    "wins_quarter": 209.258,
+    "size_jump": 176.317,
+    "idle_days": 158.436,
+    "wins": 91.598,
+    "pair_wins": 90.188,
+    "customers": 79.528,
+    "discount": 37.571,
+    "bids": 14.555,
+    "is_budget": 0.0
+  },
+  "dishonest_supplier_registry": {
+    "suppliers": 2689,
+    "listed_later": 7,
+    "roc_auc": {
+      "value": 0.5198146372643017,
+      "ci95": [
+        0.31553345051667203,
+        0.7242822520507083
+      ]
+    }
+  }
+}
