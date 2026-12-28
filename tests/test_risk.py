@@ -5,7 +5,7 @@ import pytest
 from oqim.evaluate import calibration_error, drift, profit_curve, recall_at, supplier_bootstrap
 from oqim.features import FEATURES, build_features
 from oqim.policy import Terms, expected_profit, make_offer
-from oqim.risk import RiskModel, supplier_weights
+from oqim.risk import RiskModel
 
 
 @pytest.fixture(scope="module")
@@ -15,8 +15,7 @@ def fitted(deals):
     z = -3 + 4 * x["discount"] - 0.4 * np.log1p(x["wins"])
     y = (np.random.default_rng(1).random(len(x)) < 1 / (1 + np.exp(-z))).astype(float)
     a, b = int(len(x) * 0.6), int(len(x) * 0.8)
-    w = supplier_weights(deals.supplier[:a])
-    return RiskModel.train(x[:a], y[:a], w, x[a:b], y[a:b], rounds=80), x[b:], y[b:]
+    return RiskModel.train(x[:a], y[:a], x[a:b], y[a:b]), x[b:], y[b:]
 
 
 def test_probabilities_are_calibrated_on_later_deals(fitted):
@@ -26,14 +25,12 @@ def test_probabilities_are_calibrated_on_later_deals(fitted):
     assert calibration_error(y, p, bins=5) < 0.04
 
 
-def test_risk_never_moves_against_a_monotone_feature(fitted):
-    model, x, _ = fitted
-    base = x.head(50)
-    for f in FEATURES:
-        if f.monotone:
-            grid = np.nanquantile(x[f.name], np.linspace(0, 1, 12))
-            p = np.array([model.predict(base.assign(**{f.name: v})) for v in grid])
-            assert (np.diff(p, axis=0) * f.monotone >= -1e-12).all(), f.name
+def test_recalibration_moves_the_level_and_keeps_the_order(fitted):
+    model, x, y = fitted
+    rare = y * (np.random.default_rng(0).random(len(y)) < 0.2)
+    p, q = model.predict(x), model.recalibrate(x, rare).predict(x)
+    assert q.mean() == pytest.approx(rare.mean(), abs=1e-6)
+    np.testing.assert_array_equal(np.argsort(p, kind="stable"), np.argsort(q, kind="stable"))
 
 
 def test_saved_model_gives_the_same_answers(fitted, tmp_path):
@@ -50,22 +47,18 @@ def test_a_model_for_other_features_is_refused(fitted, tmp_path):
         RiskModel.load(tmp_path)
 
 
-def test_reasons_agree_with_the_direction_of_the_effect(fitted):
+def test_reasons_state_facts_and_admit_missing_history(fitted):
     model, x, _ = fitted
-    text = {f.name: f for f in FEATURES}
-    for reasons in model.explain(x[x.wins > 0].head(20)):
-        assert 1 <= len(reasons) <= 3
-        for r in reasons:
-            assert r.text == (text[r.feature].raises if r.effect > 0 else text[r.feature].lowers)
-
-
-def test_a_newcomer_is_not_described_as_if_it_had_a_history(fitted):
-    model, x, _ = fitted
-    newcomers = x[x.wins == 0]
-    texts = {r.text for reasons in model.explain(newcomers, top=len(FEATURES)) for r in reasons}
-    for name in ("idle_days", "size_jump", "category_share", "usual_discount"):
-        f = next(f for f in FEATURES if f.name == name)
-        assert f.missing and not {f.raises, f.lowers} & texts
+    newcomer = x[x.wins == 0].head(1)
+    texts = {r.feature: r.text for r in model.explain(newcomer, top=len(FEATURES))[0]}
+    for name in {"idle_days", "size_jump", "usual_discount", "category_share"} & set(texts):
+        assert texts[name] == "No contract in the last year"
+    described = {f.name: f for f in FEATURES}
+    assert described["value_log"].describe(8.0) == "100M UZS of contracts in the last year"
+    assert described["size_jump"].describe(1.0) == "10.0 times its largest contract of the year"
+    assert [described["is_budget"].describe(v) for v in (0, 1)] == ["Corporate customer", "State-funded customer"]
+    assert described["wins"].describe(3) == "3 contracts in the last year"
+    assert len(model.explain(x.head(5), top=3)[0]) <= 3
 
 
 def test_missing_history_is_scored_not_crashed(fitted):

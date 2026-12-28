@@ -17,38 +17,41 @@ DAY = YEAR / 365
 
 @dataclass(frozen=True)
 class Feature:
-    name: str
-    monotone: int  # +1: more of it can only raise the risk, -1: can only lower it, 0: free
-    raises: str  # how a credit officer reads it when it raises the risk
-    lowers: str
-    missing: str = ""  # used instead of both when the value is unknown
+    """``text`` states the fact and leaves the judgement to the model: which direction is risky was
+    learned from the data, and it was not the one we had expected (see docs/model-card.md)."""
 
-    def text(self, value: float, effect: float) -> str:
-        if self.missing and np.isnan(value):
+    name: str
+    text: str
+    missing: str = "No contract in the last year"
+    unit: float | None = None  # set when the value is stored as log10: shown as 10**value / unit
+
+    def describe(self, value: float) -> str:
+        if np.isnan(value):
             return self.missing
-        return self.raises if effect > 0 else self.lowers
+        if self.unit:
+            value = 10**value / self.unit
+        no, _, yes = self.text.partition("|")  # "no|yes" describes a flag
+        return (yes if yes and value else no).format(value)
 
 
 FEATURES = [
-    Feature("discount", 0, "Price cut in this contract", "Price cut in this contract"),
-    Feature("discount_gap", 0, "Price cut unlike others in this category", "Usual price cut for this category"),
-    Feature("log_price", 0, "Contract size", "Contract size"),
-    Feature("bids", 0, "How contested the auction was", "How contested the auction was"),
-    Feature("is_budget", 0, "Type of customer", "Type of customer"),
-    Feature("wins", 0, "Number of contracts in the last year", "Number of contracts in the last year"),
-    Feature("value_log", 0, "Contract volume in the last year", "Contract volume in the last year"),
-    Feature("tenure_days", 0, "Time since its first contract of the year", "Time since its first contract of the year"),
-    Feature("idle_days", 0, "Pause since the last contract", "Works regularly", "First contract in a year"),
-    Feature(
-        "size_jump", 0, "Size against past contracts", "Size against past contracts", "No contract in a year"
-    ),
-    Feature("wins_quarter", 0, "Contracts taken in the last 90 days", "Contracts taken in the last 90 days"),
-    Feature("customers", 0, "Number of different customers", "Number of different customers"),
-    Feature("category_share", 0, "Experience in this category", "Experience in this category", "No contract in a year"),
-    Feature("categories", 0, "Works in many unrelated categories", "Focused on few categories"),
-    Feature("pair_wins", 0, "History with this customer", "History with this customer"),
-    Feature("usual_discount", 0, "Its usual price cuts", "Its usual price cuts", "No contract in a year"),
-    Feature("tin_newness", -1, "Recently registered company", "Registered long ago", "Registration age unknown"),
+    Feature("discount", "Won at {:.0%} below the starting price"),
+    Feature("discount_gap", "Price cut differs from the category average by {:+.0%}", "New category"),
+    Feature("log_price", "Contract of {:,.1f}M UZS", unit=1e6),
+    Feature("bids", "{:.0f} bids in the auction"),
+    Feature("is_budget", "Corporate customer|State-funded customer"),
+    Feature("wins", "{:.0f} contracts in the last year"),
+    Feature("value_log", "{:,.0f}M UZS of contracts in the last year", unit=1e6),
+    Feature("tenure_days", "First contract of the year was {:.0f} days ago"),
+    Feature("idle_days", "Previous contract was {:.0f} days ago"),
+    Feature("size_jump", "{:.1f} times its largest contract of the year", unit=1),
+    Feature("wins_quarter", "{:.0f} contracts in the last 90 days"),
+    Feature("customers", "{:.0f} different customers in the last year"),
+    Feature("category_share", "{:.0%} of its contracts were in this category"),
+    Feature("categories", "Worked in {:.0f} categories in the last year"),
+    Feature("pair_wins", "{:.0f} earlier contracts with this customer"),
+    Feature("usual_discount", "Usually wins at {:.0%} below the starting price"),
+    Feature("tin_newness", "Registration age, by TIN: {:.1f}M numbers ago", "Registration age unknown"),
 ]
 FEATURE_NAMES = [f.name for f in FEATURES]
 

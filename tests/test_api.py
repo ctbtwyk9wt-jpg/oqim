@@ -19,7 +19,7 @@ def client(deals):
     x = build_features(deals)
     p = 0.002 + 0.4 * (x["discount"] > 0.4) * (x["wins"] < 5)
     y = (np.random.default_rng(3).random(len(x)) < p).astype(float)
-    model = RiskModel.train(x[:4000], y[:4000], np.ones(4000), x[4000:], y[4000:], rounds=60)
+    model = RiskModel.train(x[:4000], y[:4000], x[4000:], y[4000:])
     with psycopg.connect(DSN, autocommit=True) as conn:
         conn.execute("DROP SCHEMA IF EXISTS oqim_test_api CASCADE; CREATE SCHEMA oqim_test_api")
     with TestClient(service.create_app(model, f"{DSN}?options=-csearch_path%3Doqim_test_api")) as c:

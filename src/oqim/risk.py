@@ -1,4 +1,4 @@
-"""Supplier performance risk: a monotone gradient-boosted model with a calibrated probability."""
+"""Supplier risk: gradient-boosted trees with a calibrated probability."""
 
 from __future__ import annotations
 
@@ -15,16 +15,17 @@ from sklearn.preprocessing import QuantileTransformer
 
 from oqim.features import FEATURE_NAMES, FEATURES
 
+# Chosen by cross-validation on the training wave only.
+ROUNDS = 150
 PARAMS = {
     "objective": "binary",
     "learning_rate": 0.03,
-    "num_leaves": 15,
-    "min_data_in_leaf": 200,
+    "num_leaves": 7,
+    "min_data_in_leaf": 50,
     "feature_fraction": 0.7,
     "bagging_fraction": 0.8,
     "bagging_freq": 1,
     "lambda_l2": 10.0,
-    "monotone_constraints": [f.monotone for f in FEATURES],
     "verbose": -1,
     "seed": 7,
     "deterministic": True,
@@ -35,11 +36,6 @@ PARAMS = {
 def _logit(p: np.ndarray) -> np.ndarray:
     p = np.clip(p, 1e-6, 1 - 1e-6)
     return np.log(p / (1 - p))
-
-
-def supplier_weights(supplier: pd.Series) -> np.ndarray:
-    """Down-weight prolific suppliers, so one company with 500 deals is not 500 independent facts."""
-    return (1 / np.sqrt(supplier.groupby(supplier).transform("size"))).to_numpy(float)
 
 
 @dataclass(frozen=True)
@@ -56,18 +52,10 @@ class RiskModel:
     intercept: float
 
     @classmethod
-    def train(
-        cls,
-        x: pd.DataFrame,
-        y: np.ndarray,
-        weight: np.ndarray,
-        x_cal: pd.DataFrame,
-        y_cal: np.ndarray,
-        rounds: int = 300,
-    ) -> RiskModel:
-        booster = lgb.train(PARAMS, lgb.Dataset(x[FEATURE_NAMES], y, weight=weight), rounds)
+    def train(cls, x: pd.DataFrame, y: np.ndarray, x_cal: pd.DataFrame, y_cal: np.ndarray) -> RiskModel:
+        booster = lgb.train(PARAMS, lgb.Dataset(x[FEATURE_NAMES], y), ROUNDS)
         model = cls(booster, 1.0, 0.0)
-        # Platt scaling on a later slice: two parameters survive a handful of positives, isotonic does not.
+        # Platt scaling on suppliers the trees have not seen. Two parameters do not overfit a small set.
         platt = LogisticRegression(alpha=1e-6).fit(model._raw(x_cal).reshape(-1, 1), y_cal)
         model.slope, model.intercept = float(platt.coef_[0, 0]), float(platt.intercept_[0])
         if model.slope <= 0:
@@ -97,7 +85,7 @@ class RiskModel:
             strongest = sorted(range(len(row)), key=lambda i: -abs(row[i]))[:top]
             rows.append(
                 [
-                    Reason(FEATURES[i].name, FEATURES[i].text(values[i], row[i]), float(row[i]))
+                    Reason(FEATURES[i].name, FEATURES[i].describe(values[i]), float(row[i]))
                     for i in strongest
                     if row[i] != 0
                 ]
@@ -125,10 +113,10 @@ def rule_score(x: pd.DataFrame) -> np.ndarray:
     return (newcomer + x["discount"].clip(0, 1) + 0.5 * x["size_jump"].fillna(1).clip(0, 2)).to_numpy(float)
 
 
-def logistic_scores(x: pd.DataFrame, y: np.ndarray, weight: np.ndarray, x_new: pd.DataFrame) -> np.ndarray:
+def logistic_scores(x: pd.DataFrame, y: np.ndarray, x_new: pd.DataFrame) -> np.ndarray:
     median = x.median()
     pipe = make_pipeline(
         QuantileTransformer(n_quantiles=200, random_state=0), LogisticRegression(alpha=10, max_iter=2_000)
     )
-    pipe.fit(x.fillna(median), y, logisticregression__sample_weight=weight)
+    pipe.fit(x.fillna(median), y)
     return pipe.predict_proba(x_new.fillna(median))[:, 1]

@@ -26,7 +26,7 @@ from oqim.evaluate import (
 from oqim.features import FEATURE_NAMES, build_features
 from oqim.labels import TEST_WAVE, TRAIN_WAVE, Wave, label_deals, latest_per_supplier, split_suppliers
 from oqim.policy import Terms, make_offer
-from oqim.risk import RiskModel, logistic_scores, rule_score, supplier_weights
+from oqim.risk import RiskModel, logistic_scores, rule_score
 
 INK, MUTED, GRID, BLUE, ORANGE, AQUA = "#191919", "#666666", "#e7e7e7", "#257de0", "#f47230", "#00b894"
 NAMES = {"model": "Oqim model", "logistic": "Logistic regression", "rule": "Hand-written rule"}
@@ -44,27 +44,34 @@ def evaluate(
     y_train, y_test = (label_deals(deals, flags, w) for w in (train_wave, test_wave))
     held_out = split_suppliers(deals["supplier"])
     known = y_train.notna()
-    fit = (known & ~held_out).to_numpy()
+    fit = latest_per_supplier(deals, known & ~held_out)
     cal = latest_per_supplier(deals, known & held_out)
     test = latest_per_supplier(deals, y_test.notna())
     for name, y, part in (("fit", y_train, fit), ("calibration", y_train, cal), ("test", y_test, test)):
         if y[part].sum() < 10:
             raise ValueError(f"only {int(y[part].sum())} flagged rows in the {name} set: too few to learn or judge")
 
-    weight = supplier_weights(deals["supplier"][fit])
     y_fit, yt = y_train[fit].to_numpy(), y_test[test].to_numpy()
-    model = RiskModel.train(x[fit], y_fit, weight, x[cal], y_train[cal].to_numpy())
+    model = RiskModel.train(x[fit], y_fit, x[cal], y_train[cal].to_numpy())
     p = model.predict(x[test])
     scores = {
         "model": p,
-        "logistic": logistic_scores(x[fit], y_fit, weight, x[test]),
+        "logistic": logistic_scores(x[fit], y_fit, x[test]),
         "rule": rule_score(x[test]),
     }
     intervals = supplier_bootstrap(yt, scores, deals["supplier"][test].to_numpy(), rounds)
 
+    # The share of flagged suppliers differs between the waves, so the level of the probabilities is
+    # expected to be off even if the order is right. Move the level on one half of the test suppliers
+    # and judge it on the other, both ways: no supplier is judged with a level it helped to set.
+    half = split_suppliers(deals["supplier"][test], share=0.5, seed=1)
+    updated = np.empty_like(p)
+    for judge in (half, ~half):
+        updated[judge] = model.recalibrate(x[test][~judge], yt[~judge]).predict(x[test][judge])
+
     terms = Terms()
     amount = deals["price"][test].to_numpy()
-    offers = [make_offer(pi, max(1, round(a * 100)), terms) for pi, a in zip(p, amount, strict=True)]
+    offers = [make_offer(pi, max(1, round(a * 100)), terms) for pi, a in zip(updated, amount, strict=True)]
     advance = np.array([o.advance / 100 for o in offers])
     everyone = amount * terms.advance_rates[0]
 
@@ -90,9 +97,12 @@ def evaluate(
             for k, s in scores.items()
         },
         "calibration": {
-            "predicted_rate": float(p.mean()),
-            "observed_rate": float(yt.mean()),
-            "expected_calibration_error": calibration_error(yt, p),
+            name: {
+                "predicted_rate": float(q.mean()),
+                "observed_rate": float(yt.mean()),
+                "expected_calibration_error": calibration_error(yt, q),
+            }
+            for name, q in (("as_trained", p), ("after_base_rate_update", updated))
         },
         "policy": {
             "terms": terms.__dict__ | {"break_even": terms.break_even},
@@ -106,7 +116,8 @@ def evaluate(
         "importance_gain": _ranked(dict(zip(FEATURE_NAMES, model.booster.feature_importance("gain"), strict=True))),
     }
     curves = {k: profit_curve(yt, s, amount, terms) for k, s in scores.items()}
-    return model, report, {"calibration": calibration_table(yt, p), **curves}
+    # The model that is shipped keeps the trees and takes the level of the newest wave.
+    return model.recalibrate(x[test], yt), report, {"calibration": calibration_table(yt, updated), **curves}
 
 
 def _ranked(values: dict[str, float]) -> dict[str, float]:
@@ -128,7 +139,9 @@ def _axes(title: str, xlabel: str, ylabel: str) -> tuple[plt.Figure, plt.Axes]:
 def draw(report: dict, tables: dict[str, pd.DataFrame], folder: Path) -> None:
     t = tables["calibration"] * [100, 100, 1, 1]
     fig, ax = _axes(
-        "Predicted and observed flags, ten equal groups of test suppliers", "Predicted share flagged, %", "Observed, %"
+        "Predicted and observed flags, ten equal groups of test suppliers (level updated)",
+        "Predicted share flagged, %",
+        "Observed, %",
     )
     top = max(t.predicted.max(), t.observed.max()) * 1.1
     ax.plot([0, top], [0, top], color=MUTED, linewidth=1.5, dashes=(4, 3))
