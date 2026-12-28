@@ -10,7 +10,7 @@ def raw() -> pd.DataFrame:
     """A made-up feed with the same columns as the real one. Used only in tests."""
     rng = np.random.default_rng(7)
     n = 6_000
-    supplier = rng.zipf(1.6, n) % 400
+    supplier = rng.zipf(1.35, n) % 1_500
     start = 10 ** rng.uniform(5.5, 9, n)
     ts = pd.Timestamp("2022-01-01") + pd.to_timedelta(np.sort(rng.integers(0, 1_700 * 24, n)), unit="h")
     return pd.DataFrame(

@@ -28,7 +28,6 @@ FEATURES = [
     Feature("log_price", 0, "Contract size", "Contract size"),
     Feature("bids", 0, "Bidding was unusually intense", "Bidding was calm"),
     Feature("is_budget", 0, "Type of customer", "Type of customer"),
-    Feature("is_person", 0, "Sole proprietor", "Registered company"),
     Feature("prior_wins", -1, "Few completed state contracts", "Long record of state contracts"),
     Feature("prior_value_log", -1, "Small total volume so far", "Large total volume so far"),
     Feature("days_since_first", -1, "New to state procurement", "Years of experience in procurement"),
@@ -96,7 +95,6 @@ def build_features(deals: pd.DataFrame) -> pd.DataFrame:
     x = pd.DataFrame(index=deals.index)
     for col in ("discount", "log_price", "bids", "is_budget"):
         x[col] = deals[col].astype(float)
-    x["is_person"] = deals["is_person"].astype(float)
 
     cat_n = _before(deals, ["category"], one, "sum")
     x["discount_gap"] = deals["discount"] - _before(deals, ["category"], deals["discount"], "sum") / cat_n
@@ -125,8 +123,7 @@ def build_features(deals: pd.DataFrame) -> pd.DataFrame:
     x["new_category"] = seen_category.isna().astype(float)
     x["pair_wins"] = _before(deals, ["supplier", "customer"], one, "sum").fillna(0)
 
-    # Company TINs are handed out in sequence, so the distance to the newest TIN seen so far is a
-    # rough age. Personal TINs are not sequential in time and stay missing.
+    # Company TINs look sequential, so the distance to the newest TIN seen so far is a rough age.
     tin = pd.to_numeric(deals["supplier_tin"], errors="coerce").astype(float)
     company = tin.where(tin.between(200_000_000, 399_999_999))
     x["tin_newness"] = (company.cummax().ffill() - company) / 1e6

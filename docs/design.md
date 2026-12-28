@@ -9,7 +9,7 @@ want collateral it does not have. The contract itself is the collateral, if some
 questions quickly:
 
 1. Is this contract real, and has it already been financed somewhere else?
-2. Will this supplier deliver? The payer is the state, so the main risk is **performance**, not the payer's credit.
+2. Is this supplier safe to advance money to? The payer is the state, so the main risk is the **supplier**, not the payer's credit.
 3. Where is every tiyin, from the advance to the final split?
 
 Oqim answers them behind one API that a bank or microfinance organisation can call.
@@ -32,14 +32,14 @@ A mobile app, crypto, a marketplace of investors, real lending, naming real comp
 | --- | --- | --- |
 | Another factoring marketplace | Two platforms already share the digital segment | Rejected |
 | Consumer or SME credit score on a public foreign dataset | Easy labels, no link to Uzbekistan | Rejected |
-| **Performance risk on state contracts + financing engine** | Rare, noisy labels, but local, real and public | **Chosen** |
+| **Supplier risk on state contracts + financing engine** | Noisy labels, but local, real and public | **Chosen** |
 
 ## Parts
 
 | Part | Responsibility |
 | --- | --- |
 | `scripts/fetch_deals.py` | Resumable download of the public auction history |
-| `oqim.data` | Clean deals; point-in-time features; label from a public registry |
+| `oqim.data` | Clean deals; point-in-time features; label from a public list |
 | `oqim.risk` | Baselines, model, out-of-time evaluation, calibration, reason codes |
 | `oqim.policy` | Turns a probability into an offer: advance rate, fee, expected profit |
 | `oqim.service` | API, financing state machine, double-financing guard, demo page |
@@ -49,18 +49,26 @@ A mobile app, crypto, a marketplace of investors, real lending, naming real comp
 
 1. **Features only look backwards.** A feature for a deal uses deals strictly before its timestamp. A test
    deletes the future and checks that no feature changes.
-2. **Time split, never random.** The same supplier appears many times; a random split leaks it.
-   Deals whose outcome window has not finished are excluded, not counted as "good".
-3. **`kazna_payment_status` is not a payment label.** The feed has a field that reads "Paid / Not paid".
-   In a sample of 1,213 deals over five years it matched the treasury-registration code one to one and did not
-   depend on the age of the deal; some deals are "paid" in the second they are signed. Training on it
-   would give a model that predicts paperwork.
+2. **Two waves, one experiment each.** The portal's tax-risk list grew in two waves: January to April 2023
+   and 25 June 2024. The model learns from the first and is judged on the second, using only deals from the
+   year before each. Everything used in training is older than every test deal.
+3. **Three candidate labels were examined before one was used.**
+
+   | Candidate | What the data showed | Verdict |
+   | --- | --- | --- |
+   | `kazna_payment_status` ("Paid / Not paid") | In a sample of 1,213 deals over five years it matched the treasury-registration code one to one, did not depend on the age of the deal, and could read "Paid" in the second the deal was signed | It records paperwork, not payment. Rejected |
+   | Registry of dishonest suppliers | Court-confirmed and exactly on topic, but 60 companies, the earliest from September 2025 | Too few to learn from |
+   | Tax-risk list | 9,536 companies with dates; 1,320 of the 1,321 flags of the second wave were set by one batch job within an hour, so the date does not depend on what the company was doing | **Used** |
 4. **The database enforces uniqueness.** The double-financing guard is a unique index on a normalised
    contract fingerprint, not an `if` in application code.
 5. **Python and PostgreSQL only.** No queue or extra store until a measurement asks for one.
 
 ## Limits
 
-- Being listed in a registry is a proxy for non-performance. It is neither proof nor a loan default.
-- Only winners of completed auctions are public, so the model never sees companies that lost.
-- Pricing parameters (loss given failure, cost of capital) are assumptions and are kept in one place.
+- A tax-risk flag is **not** a default and not a finding of wrongdoing. It is a public signal a lender would not ignore.
+- How the list was compiled is not documented on the portal. Flags of the first wave may partly follow a company's
+  activity on the platform.
+- The list has only companies, so sole proprietors are outside the model and need a manual decision.
+- Only winners of completed auctions are public. The model never sees companies that lost.
+- Pricing parameters (expected loss after a flag, cost of capital) are assumptions, kept in one place (`Terms`) and
+  fixed before the test results were seen.

@@ -47,7 +47,7 @@ def clean_deals(raw: pd.DataFrame) -> pd.DataFrame:
             "ts": pd.to_datetime(raw["deal_date"]),
             "supplier": supplier_keys(tin, name),
             "supplier_tin": tin,
-            "is_person": name.map(is_person).astype(bool),
+            "is_company": (tin.str.fullmatch(r"[23]\d{8}").fillna(False) & ~name.map(is_person)).astype(bool),
             "customer": raw["customer_inn"].astype("string").fillna("unknown"),
             "category": raw["category_name"].astype("string").fillna("unknown"),
             "start_price": raw["start_cost"].astype(float),

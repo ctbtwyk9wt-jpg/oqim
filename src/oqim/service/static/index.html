@@ -43,7 +43,7 @@ footer { margin-top:28px; font-size:14px; color:var(--muted); max-width:75ch }
 <body>
 <main>
   <h1>Money for a state contract, before the state pays</h1>
-  <p class="lead muted">Pick a contract. A model trained on real procurement history estimates how likely the supplier is to fail, and that decides the advance.</p>
+  <p class="lead muted">Pick a contract. A model trained on real procurement history estimates how likely the supplier is to be put on the tax-risk list, and that decides the advance.</p>
   <div class="grid">
     <nav class="card list" id="list" aria-label="Contracts"></nav>
     <div class="card" aria-live="polite">
@@ -98,7 +98,7 @@ async function choose(c) {
   if (current !== c) return;
   $("facts").replaceChildren(...[
     ["Contract", mln(c.amount)],
-    ["Failure risk", pct(offer.probability, 2)],
+    ["Tax-risk flag", pct(offer.probability, 2)],
     ["Break-even risk", pct(break_even, 2)],
     ["Offer", offer.approved ? `${mln(offer.advance)}, grade ${offer.grade}` : "Declined"],
   ].map(([k, v]) => el("div", {}, el("dt", {textContent: k}), el("dd", {textContent: v}))));

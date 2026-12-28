@@ -51,6 +51,7 @@ def main() -> int:
     ap.add_argument("--out", type=Path, default=Path("data/raw/deals_pages.jsonl"))
     ap.add_argument("--workers", type=int, default=6)
     ap.add_argument("--max-pages", type=int, default=None)
+    ap.add_argument("--oldest-first", action="store_true")
     args = ap.parse_args()
     args.out.parent.mkdir(parents=True, exist_ok=True)
 
@@ -59,7 +60,8 @@ def main() -> int:
         with args.out.open(encoding="utf-8") as f:
             done = {json.loads(line)["page"] for line in f}
     total = int(fetch(0)[0]["total_count"])
-    pages = [p for p in range(-(-total // PAGE)) if p not in done][: args.max_pages]
+    pages = [p for p in range(-(-total // PAGE)) if p not in done]
+    pages = (pages[::-1] if args.oldest_first else pages)[: args.max_pages]
     print(f"{total} deals, {len(done)} pages on disk, {len(pages)} to fetch", flush=True)
 
     lock, failed, start = threading.Lock(), [], time.monotonic()

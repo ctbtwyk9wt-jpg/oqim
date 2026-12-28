@@ -24,7 +24,7 @@ from oqim.evaluate import (
     supplier_bootstrap,
 )
 from oqim.features import FEATURE_NAMES, build_features
-from oqim.labels import HORIZON_DAYS, label_deals, time_split
+from oqim.labels import TEST_WAVE, TRAIN_WAVE, Wave, label_deals, latest_per_supplier, split_suppliers
 from oqim.policy import Terms, make_offer
 from oqim.risk import RiskModel, logistic_scores, rule_score, supplier_weights
 
@@ -34,22 +34,30 @@ COLORS = {"model": BLUE, "logistic": ORANGE, "rule": AQUA}
 
 
 def evaluate(
-    deals: pd.DataFrame, listings: pd.DataFrame, snapshot: pd.Timestamp, test_start: pd.Timestamp, rounds: int = 300
+    deals: pd.DataFrame,
+    flags: pd.DataFrame,
+    train_wave: Wave = TRAIN_WAVE,
+    test_wave: Wave = TEST_WAVE,
+    rounds: int = 500,
 ) -> tuple[RiskModel, dict, dict[str, pd.DataFrame]]:
     x = build_features(deals)
-    y = label_deals(deals, listings, snapshot)
-    split = time_split(deals, y, test_start)
-    fit, cal, test = split.fit, split.calibrate, split.test
-    for name, part in (("fit", fit), ("calibrate", cal), ("test", test)):
+    y_train, y_test = (label_deals(deals, flags, w) for w in (train_wave, test_wave))
+    held_out = split_suppliers(deals["supplier"])
+    known = y_train.notna()
+    fit = (known & ~held_out).to_numpy()
+    cal = latest_per_supplier(deals, known & held_out)
+    test = latest_per_supplier(deals, y_test.notna())
+    for name, y, part in (("fit", y_train, fit), ("calibration", y_train, cal), ("test", y_test, test)):
         if y[part].sum() < 10:
-            raise ValueError(f"only {int(y[part].sum())} failures in the {name} period: too few to learn or judge")
+            raise ValueError(f"only {int(y[part].sum())} flagged rows in the {name} set: too few to learn or judge")
 
     weight = supplier_weights(deals["supplier"][fit])
-    model = RiskModel.train(x[fit], y[fit].to_numpy(), weight, x[cal], y[cal].to_numpy())
-    p, yt = model.predict(x[test]), y[test].to_numpy()
+    y_fit, yt = y_train[fit].to_numpy(), y_test[test].to_numpy()
+    model = RiskModel.train(x[fit], y_fit, weight, x[cal], y_train[cal].to_numpy())
+    p = model.predict(x[test])
     scores = {
         "model": p,
-        "logistic": logistic_scores(x[fit], y[fit].to_numpy(), weight, x[test]),
+        "logistic": logistic_scores(x[fit], y_fit, weight, x[test]),
         "rule": rule_score(x[test]),
     }
     intervals = supplier_bootstrap(yt, scores, deals["supplier"][test].to_numpy(), rounds)
@@ -59,28 +67,24 @@ def evaluate(
     offers = [make_offer(pi, max(1, round(a * 100)), terms) for pi, a in zip(p, amount, strict=True)]
     advance = np.array([o.advance / 100 for o in offers])
     everyone = amount * terms.advance_rates[0]
-    curves = {k: profit_curve(yt, s, amount, terms) for k, s in scores.items()}
 
-    def part_summary(mask: np.ndarray) -> dict:
-        d = deals[mask]
-        bad = d["supplier"][y[mask] == 1]
+    def summary(y: pd.Series, part: np.ndarray) -> dict:
+        d = deals[part]
         return {
             "from": str(d["ts"].min().date()),
             "to": str(d["ts"].max().date()),
-            "deals": len(d),
+            "rows": len(d),
             "suppliers": int(d["supplier"].nunique()),
-            "failures": len(bad),
-            "failed_suppliers": int(bad.nunique()),
+            "flagged_suppliers": int(d["supplier"][y[part] == 1].nunique()),
         }
 
     report = {
-        "snapshot": str(snapshot.date()),
-        "horizon_days": HORIZON_DAYS,
         "deals_total": len(deals),
-        "listed_suppliers_with_deals": int(
-            deals["supplier"].isin(listings["supplier"]).groupby(deals["supplier"]).any().sum()
-        ),
-        "periods": {"fit": part_summary(fit), "calibrate": part_summary(cal), "test": part_summary(test)},
+        "sets": {
+            "fit": summary(y_train, fit),
+            "calibration": summary(y_train, cal),
+            "test": summary(y_test, test),
+        },
         "ranking": {
             k: {m: {"value": v, "ci95": intervals[k][m]} for m, v in ranking_metrics(yt, s).items()}
             for k, s in scores.items()
@@ -93,24 +97,20 @@ def evaluate(
         "policy": {
             "terms": terms.__dict__ | {"break_even": terms.break_even},
             "approved_share": float((advance > 0).mean()),
-            "failures_among_approved": int(yt[advance > 0].sum()),
+            "flagged_share_among_approved": float(yt[advance > 0].mean()) if (advance > 0).any() else None,
+            "flagged_share_among_declined": float(yt[advance == 0].mean()) if (advance == 0).any() else None,
             "profit_uzs": float(realised_profit(yt, advance, terms).sum()),
             "profit_if_everyone_is_approved_uzs": float(realised_profit(yt, everyone, terms).sum()),
         },
-        "drift_psi": dict(
-            sorted(
-                ((c, round(drift(x[c][fit].to_numpy(), x[c][test].to_numpy()), 3)) for c in FEATURE_NAMES),
-                key=lambda kv: -kv[1],
-            )
-        ),
-        "importance_gain": dict(
-            sorted(
-                zip(FEATURE_NAMES, map(float, model.booster.feature_importance("gain").round(1)), strict=True),
-                key=lambda kv: -kv[1],
-            )
-        ),
+        "drift_psi": _ranked({c: drift(x[c][fit].to_numpy(), x[c][test].to_numpy()) for c in FEATURE_NAMES}),
+        "importance_gain": _ranked(dict(zip(FEATURE_NAMES, model.booster.feature_importance("gain"), strict=True))),
     }
+    curves = {k: profit_curve(yt, s, amount, terms) for k, s in scores.items()}
     return model, report, {"calibration": calibration_table(yt, p), **curves}
+
+
+def _ranked(values: dict[str, float]) -> dict[str, float]:
+    return {k: round(float(v), 3) for k, v in sorted(values.items(), key=lambda kv: -kv[1])}
 
 
 def _axes(title: str, xlabel: str, ylabel: str) -> tuple[plt.Figure, plt.Axes]:
@@ -128,7 +128,7 @@ def _axes(title: str, xlabel: str, ylabel: str) -> tuple[plt.Figure, plt.Axes]:
 def draw(report: dict, tables: dict[str, pd.DataFrame], folder: Path) -> None:
     t = tables["calibration"] * [100, 100, 1, 1]
     fig, ax = _axes(
-        "Predicted and observed failures, ten equal groups of test deals", "Predicted failure rate, %", "Observed, %"
+        "Predicted and observed flags, ten equal groups of test suppliers", "Predicted share flagged, %", "Observed, %"
     )
     top = max(t.predicted.max(), t.observed.max()) * 1.1
     ax.plot([0, top], [0, top], color=MUTED, linewidth=1.5, dashes=(4, 3))
@@ -158,19 +158,17 @@ def draw(report: dict, tables: dict[str, pd.DataFrame], folder: Path) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--deals", type=Path, default=Path("data/raw/deals_pages.jsonl"))
-    ap.add_argument("--listings", type=Path, default=Path("data/raw/listings.csv"))
-    ap.add_argument("--snapshot", type=pd.Timestamp, required=True, help="the day the registry was downloaded")
-    ap.add_argument("--test-start", type=pd.Timestamp, default=pd.Timestamp("2025-01-01"))
+    ap.add_argument("--flags", type=Path, default=Path("data/raw/tax_risk.csv"))
     ap.add_argument("--out", type=Path, default=Path("."))
     args = ap.parse_args()
-    listings = pd.read_csv(args.listings, dtype={"supplier": str}, parse_dates=["listed_on"])
-    model, report, tables = evaluate(load_deals(args.deals), listings, args.snapshot, args.test_start)
+    flags = pd.read_csv(args.flags, dtype={"supplier": str}, parse_dates=["flagged_on"])
+    model, report, tables = evaluate(load_deals(args.deals), flags)
     model.save(args.out / "artifacts" / "model")
     reports = args.out / "reports"
     reports.mkdir(parents=True, exist_ok=True)
     (reports / "metrics.json").write_text(json.dumps(report, indent=2) + "\n")
     draw(report, tables, reports)
-    print(json.dumps({k: report[k] for k in ("periods", "ranking", "calibration", "policy")}, indent=2))
+    print(json.dumps({k: report[k] for k in ("sets", "ranking", "calibration", "policy")}, indent=2))
 
 
 if __name__ == "__main__":

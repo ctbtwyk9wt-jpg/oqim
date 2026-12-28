@@ -4,7 +4,7 @@ import pytest
 
 from oqim.data import clean_deals, is_person, normalize_name
 from oqim.features import FEATURE_NAMES, build_features
-from oqim.labels import label_deals, time_split
+from oqim.labels import TEST_WAVE, TRAIN_WAVE, label_deals, latest_per_supplier, split_suppliers
 
 
 @pytest.mark.parametrize(
@@ -66,26 +66,39 @@ def test_history_matches_a_plain_loop(deals):
             assert x.prior_discount[i] == pytest.approx(past.discount.mean())
 
 
-def test_labels_use_only_closed_windows_and_never_deals_after_listing():
+def test_labels_cover_only_unflagged_companies_in_the_year_before_the_wave():
     t = pd.Timestamp
-    deals = pd.DataFrame(
-        {
-            "supplier": ["bad"] * 4 + ["good"] * 2,
-            "ts": pd.to_datetime(["2022-01-01", "2023-01-01", "2023-06-01", "2023-07-01", "2023-01-01", "2025-06-01"]),
-        }
+    rows = [
+        ("hit", "2023-01-01", True, 1),
+        ("hit", "2021-12-01", True, np.nan),  # more than a year before the wave
+        ("hit", "2023-02-01", True, np.nan),  # after the wave began
+        ("later", "2023-01-01", True, 0),
+        ("earlier", "2023-01-01", True, np.nan),
+        ("never", "2023-01-17 23:59", True, 0),
+        ("person", "2023-01-01", False, np.nan),
+    ]
+    deals = pd.DataFrame(rows, columns=["supplier", "ts", "is_company", "expected"]).assign(
+        ts=lambda d: pd.to_datetime(d.ts, format="mixed")
     )
-    listings = pd.DataFrame({"supplier": ["bad"], "listed_on": [t("2023-06-01")]})
-    y = label_deals(deals, listings, snapshot=t("2025-12-01"))
-    np.testing.assert_array_equal(y, [0, 1, np.nan, np.nan, 0, np.nan])
+    flags = pd.DataFrame(
+        {"supplier": ["hit", "later", "earlier"], "flagged_on": [t("2023-03-01"), t("2024-06-25"), t("2022-06-01")]}
+    )
+    np.testing.assert_array_equal(label_deals(deals, flags, TRAIN_WAVE), deals.expected)
 
 
-def test_split_leaves_a_full_outcome_window_before_the_test_period(deals):
-    y = pd.Series(0.0, deals.index)
-    start = pd.Timestamp("2025-01-01")
-    s = time_split(deals, y, start)
-    assert deals.ts[s.fit].max() < deals.ts[s.calibrate].min()
-    assert deals.ts[s.calibrate].max() + pd.Timedelta(days=365) < start <= deals.ts[s.test].min()
-    assert not (s.fit & s.calibrate).any() and s.test.sum() > 0
+def test_everything_used_for_training_is_older_than_the_test_deals():
+    assert TRAIN_WAVE.end <= TEST_WAVE.start - pd.Timedelta(days=TEST_WAVE.lookback_days)
+
+
+def test_one_row_per_supplier_and_no_supplier_on_both_sides(deals):
+    mask = deals["ts"] < pd.Timestamp("2024-01-01")
+    last = latest_per_supplier(deals, mask)
+    assert last.sum() == deals.supplier[mask].nunique() == deals.supplier[last].nunique()
+    expected = deals[mask].groupby("supplier").ts.max()
+    assert (deals[last].set_index("supplier").ts.reindex(expected.index) == expected).all()
+    held = split_suppliers(deals["supplier"])
+    assert not set(deals.supplier[held]) & set(deals.supplier[~held])
+    assert held.sum() > 0
 
 
 def test_feature_table_is_complete(deals):
