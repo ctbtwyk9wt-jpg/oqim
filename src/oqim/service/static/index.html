@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Oqim: advances on state contracts</title>
+<style>
+:root { color-scheme: light; --page:#f9f9f9; --card:#fff; --ink:#191919; --muted:#666; --line:#e7e7e7; --axis:#c2c2c2;
+  --up:#ec4647; --down:#257de0; --accent:#1757ac; --on-accent:#fff; --good:#006c10; --bad:#b3292a; }
+@media (prefers-color-scheme: dark) { :root { color-scheme: dark; --page:#0b0b0b; --card:#191919; --ink:#efefef; --muted:#9c9c9c;
+  --line:#303030; --axis:#474747; --up:#eb6263; --down:#338ced; --accent:#84b9f3; --on-accent:#0b0b0b; --good:#53c556; --bad:#eb6263; } }
+* { box-sizing: border-box }
+body { margin:0; background:var(--page); color:var(--ink); font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif }
+main { max-width:1040px; margin:0 auto; padding:40px 20px 64px }
+h1 { font-size:34px; line-height:1.15; margin:0 0 8px; letter-spacing:-.02em; text-wrap:balance }
+h2 { font-size:19px; margin:0 0 4px }
+p { margin:0 0 12px } .muted { color:var(--muted) } .lead { max-width:62ch; margin-bottom:28px }
+.grid { display:grid; grid-template-columns:300px minmax(0,1fr); gap:16px; align-items:start }
+.card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:20px }
+.list { padding:8px; display:grid; gap:2px }
+.list button { all:unset; box-sizing:border-box; cursor:pointer; padding:10px 12px; border-radius:8px; width:100% }
+.list button:hover { background:var(--page) }
+.list button[aria-pressed=true] { background:var(--page); box-shadow:inset 3px 0 0 var(--accent) }
+.list b { display:block; font-weight:600 } .list span { font-size:14px; color:var(--muted); display:block }
+button.act { font:inherit; font-weight:600; padding:10px 18px; border-radius:8px; border:1px solid var(--accent); background:var(--accent); color:var(--on-accent); cursor:pointer }
+button.act.quiet { background:transparent; color:var(--accent) } button:disabled { opacity:.45; cursor:default }
+button:focus-visible { outline:2px solid var(--accent); outline-offset:2px }
+.facts { display:flex; flex-wrap:wrap; gap:12px 36px; margin:16px 0 22px }
+.facts dt { font-size:14px; color:var(--muted) } .facts dd { margin:0; font-size:24px; font-weight:600 }
+.reason { display:grid; grid-template-columns:minmax(0,1.3fr) minmax(0,1fr); gap:14px; align-items:center; padding:6px 0; font-size:15px }
+.track { position:relative; height:16px } .track::before { content:""; position:absolute; left:50%; top:-6px; bottom:-6px; width:1px; background:var(--axis) }
+.bar { position:absolute; top:0; height:16px; min-width:2px }
+.bar.up { left:50%; background:var(--up); border-radius:0 4px 4px 0 } .bar.down { right:50%; background:var(--down); border-radius:4px 0 0 4px }
+.ends { display:grid; grid-template-columns:minmax(0,1.3fr) minmax(0,1fr); gap:14px; font-size:13px; color:var(--muted); margin-bottom:18px }
+.ends div { display:flex; justify-content:space-between }
+.row { display:flex; flex-wrap:wrap; gap:10px; align-items:center } .say { min-height:24px; margin:14px 0 0 }
+.good { color:var(--good) } .bad { color:var(--bad) } section { margin-top:16px }
+.break { display:flex; flex-wrap:wrap; gap:16px 32px; align-items:center; justify-content:space-between } .break p { max-width:56ch; margin:0 }
+footer { margin-top:28px; font-size:14px; color:var(--muted); max-width:75ch }
+@media (max-width:760px) { .grid { grid-template-columns:minmax(0,1fr) } h1 { font-size:28px } .reason,.ends { gap:10px } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Money for a state contract, before the state pays</h1>
+  <p class="lead muted">Pick a contract. A model trained on real procurement history estimates how likely the supplier is to fail, and that decides the advance.</p>
+  <div class="grid">
+    <nav class="card list" id="list" aria-label="Contracts"></nav>
+    <div class="card" aria-live="polite">
+      <h2 id="title">Loading…</h2>
+      <p class="muted" id="supplier"></p>
+      <dl class="facts" id="facts"></dl>
+      <h2>Why</h2>
+      <div id="reasons"></div>
+      <div class="ends"><span></span><div><span>← lowers</span><span>raises →</span></div></div>
+      <div class="row">
+        <button class="act" id="finance">Pay the advance</button>
+        <button class="act quiet" id="settle" disabled>Customer pays in full</button>
+      </div>
+      <p class="say" id="say"></p>
+    </div>
+  </div>
+  <section class="card break">
+    <div>
+      <h2>Break me</h2>
+      <p class="muted">Sell one contract 1,000 times at the same moment, spelled four different ways. Only one sale may go through.</p>
+    </div>
+    <button class="act" id="break">Run 1,000 attempts</button>
+    <p class="say" id="broken" style="flex-basis:100%;max-width:none;margin:0"></p>
+  </section>
+  <footer>
+    Prototype. The contracts here are made up, the bank is simulated and no real money moves.
+    The model learned from public deals; a high score is a reason to look closer, not a finding about anyone.
+    <a href="/docs" style="color:inherit">API docs</a>
+  </footer>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const uzs = t => (t / 100).toLocaleString("en-US", {maximumFractionDigits: 0}) + " UZS";
+const mln = t => (t / 1e8).toLocaleString("en-US", {maximumFractionDigits: 1}) + "M UZS";
+const pct = (p, d = 1) => (100 * p).toFixed(d) + "%";
+const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n };
+async function api(path, body) {
+  const r = await fetch(path, body && {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  const data = await r.json();
+  if (!r.ok) throw Object.assign(new Error(data.detail || r.statusText), {status: r.status});
+  return data;
+}
+const say = (id, text, kind = "") => { $(id).textContent = text; $(id).className = "say " + kind };
+let current, financing;
+const demo_run = crypto.randomUUID();
+
+async function choose(c) {
+  current = c; financing = null;
+  for (const b of $("list").children) b.setAttribute("aria-pressed", b.dataset.id === c.id);
+  $("title").textContent = c.title; $("supplier").textContent = c.supplier;
+  const {offer, break_even, reasons} = await api(`/api/contracts/${c.id}/quote`);
+  if (current !== c) return;
+  $("facts").replaceChildren(...[
+    ["Contract", mln(c.amount)],
+    ["Failure risk", pct(offer.probability, 2)],
+    ["Break-even risk", pct(break_even, 2)],
+    ["Offer", offer.approved ? `${mln(offer.advance)}, grade ${offer.grade}` : "Declined"],
+  ].map(([k, v]) => el("div", {}, el("dt", {textContent: k}), el("dd", {textContent: v}))));
+  const max = Math.max(...reasons.map(r => Math.abs(r.effect)), 0.01);
+  $("reasons").replaceChildren(...reasons.map(r => {
+    const bar = el("div", {className: "bar " + (r.effect > 0 ? "up" : "down"), title: `${r.effect > 0 ? "+" : ""}${r.effect.toFixed(2)} log-odds`});
+    bar.style.width = 50 * Math.abs(r.effect) / max + "%";
+    return el("div", {className: "reason"}, el("span", {textContent: r.text}), el("div", {className: "track"}, bar));
+  }));
+  $("finance").disabled = !offer.approved; $("settle").disabled = true;
+  say("say", offer.approved ? "" : "Expected loss is higher than the fee, so there is no offer.");
+}
+
+$("finance").onclick = async () => {
+  try {
+    financing = await api("/api/financings", {contract_id: current.id, request_id: crypto.randomUUID(), demo_run});
+    $("settle").disabled = false;
+    say("say", `Paid ${uzs(financing.advance)} to the supplier. Press the button again: this contract cannot be sold twice.`, "good");
+  } catch (e) { say("say", e.status === 409 ? "Refused: this contract has already been financed." : e.message, "bad") }
+};
+$("settle").onclick = async () => {
+  try {
+    const f = await api(`/api/financings/${financing.id}/settle`, {paid: financing.amount});
+    const books = await api("/api/books");
+    say("say", `Bank got back ${uzs(f.advance)} and a fee of ${uzs(f.fee)}; the supplier got ${uzs(f.amount - f.advance - f.fee)}. ` +
+      (books.problems.length ? "The books do NOT balance." : "The books balance to the tiyin."), books.problems.length ? "bad" : "good");
+    $("settle").disabled = true;
+  } catch (e) { say("say", e.message, "bad") }
+};
+$("break").onclick = async () => {
+  $("break").disabled = true; say("broken", "Running…");
+  try {
+    const r = await api("/api/break-me", {});
+    const ok = r.financed === 1 && r.left_the_bank === r.advance && !r.problems.length;
+    say("broken", `${r.financed} went through, ${r.refused} refused, in ${r.seconds} s. ${uzs(r.left_the_bank)} left the bank: ` +
+      (ok ? "exactly one advance." : "that is WRONG."), ok ? "good" : "bad");
+  } catch (e) { say("broken", e.message, "bad") }
+  $("break").disabled = false;
+};
+api("/api/contracts").then(list => {
+  $("list").replaceChildren(...list.map(c => {
+    const b = el("button", {onclick: () => choose(c)}, el("b", {textContent: c.title}), el("span", {textContent: `${mln(c.amount)} · ${c.supplier}`}));
+    b.dataset.id = c.id; return b;
+  }));
+  choose(list[0]);
+}).catch(e => say("say", e.message, "bad"));
+</script>
+</body>
+</html>
