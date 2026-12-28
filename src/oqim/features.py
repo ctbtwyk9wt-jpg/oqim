@@ -51,7 +51,7 @@ FEATURES = [
     Feature("categories", "Worked in {:.0f} categories in the last year"),
     Feature("pair_wins", "{:.0f} earlier contracts with this customer"),
     Feature("usual_discount", "Usually wins at {:.0%} below the starting price"),
-    Feature("tin_newness", "Registration age, by TIN: {:.1f}M numbers ago", "Registration age unknown"),
+    Feature("tin_newness", "TIN is {:.1f}M numbers behind the newest (a rough age)", "Registration age unknown"),
 ]
 FEATURE_NAMES = [f.name for f in FEATURES]
 
@@ -107,3 +107,8 @@ def build_features(deals: pd.DataFrame) -> pd.DataFrame:
     company = tin.where(tin.between(200_000_000, 399_999_999))
     f["tin_newness"] = ((company.cummax().ffill() - company) / 1e6).to_numpy()
     return pd.DataFrame(f, index=deals.index)
+
+
+def largest_past_contract(x: pd.DataFrame) -> np.ndarray:
+    """The supplier's largest contract of the last year in UZS, 0 if there was none."""
+    return np.nan_to_num(10 ** (x["log_price"] - x["size_jump"]).to_numpy(float), nan=0.0)

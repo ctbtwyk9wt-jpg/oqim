@@ -3,7 +3,7 @@ import pandas as pd
 import pytest
 
 from oqim.data import clean_deals, is_person, normalize_name
-from oqim.features import FEATURE_NAMES, build_features
+from oqim.features import FEATURE_NAMES, build_features, largest_past_contract
 from oqim.labels import TEST_WAVE, TRAIN_WAVE, label_deals, latest_per_supplier, split_suppliers
 
 
@@ -53,6 +53,7 @@ def test_deals_signed_at_the_same_moment_do_not_see_each_other(raw):
 
 def test_history_matches_plain_filtering(deals):
     x = build_features(deals)
+    largest = largest_past_contract(x)
     for i in np.random.default_rng(0).choice(len(deals), 80, replace=False):
         d = deals.iloc[i]
         year = deals[(deals.supplier == d.supplier) & (deals.ts < d.ts) & (deals.ts >= d.ts - pd.Timedelta(days=365))]
@@ -63,6 +64,7 @@ def test_history_matches_plain_filtering(deals):
         peers = deals[(deals.category == d.category) & (deals.ts < d.ts) & (deals.ts >= d.ts - pd.Timedelta(days=365))]
         if len(peers):
             assert x.discount_gap[i] == pytest.approx(d.discount - peers.discount.mean())
+        assert largest[i] == pytest.approx(year.price.max() if len(year) else 0)
         if len(year):
             assert x.idle_days[i] == pytest.approx((d.ts - year.ts.max()) / pd.Timedelta(days=1))
             assert x.tenure_days[i] == pytest.approx((d.ts - year.ts.min()) / pd.Timedelta(days=1))

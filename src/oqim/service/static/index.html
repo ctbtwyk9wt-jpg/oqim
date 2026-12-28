@@ -43,14 +43,14 @@ footer { margin-top:28px; font-size:14px; color:var(--muted); max-width:75ch }
 <body>
 <main>
   <h1>Money for a state contract, before the state pays</h1>
-  <p class="lead muted">Pick a contract. A model trained on real procurement history estimates how likely the supplier is to be put on the tax-risk list, and that decides the advance.</p>
+  <p class="lead muted">Pick a contract. A model trained on real procurement history estimates how likely the supplier is to be put on the tax-risk list. That risk and the supplier's own record decide the advance.</p>
   <div class="grid">
     <nav class="card list" id="list" aria-label="Contracts"></nav>
     <div class="card" aria-live="polite">
       <h2 id="title">Loading…</h2>
       <p class="muted" id="supplier"></p>
       <dl class="facts" id="facts"></dl>
-      <h2>Why</h2>
+      <h2>What moves the risk</h2>
       <div id="reasons"></div>
       <div class="ends"><span></span><div><span>← lowers</span><span>raises →</span></div></div>
       <div class="row">
@@ -98,9 +98,9 @@ async function choose(c) {
   if (current !== c) return;
   $("facts").replaceChildren(...[
     ["Contract", mln(c.amount)],
-    ["Tax-risk flag", pct(offer.probability, 2)],
+    ["Risk of a tax flag", pct(offer.probability, 2)],
     ["Break-even risk", pct(break_even, 2)],
-    ["Offer", offer.approved ? `${mln(offer.advance)}, grade ${offer.grade}` : "Declined"],
+    ["Offer", offer.decision === "approve" ? `${mln(offer.advance)}, grade ${offer.grade}` : offer.decision === "review" ? "A person decides" : "Declined"],
   ].map(([k, v]) => el("div", {}, el("dt", {textContent: k}), el("dd", {textContent: v}))));
   const max = Math.max(...reasons.map(r => Math.abs(r.effect)), 0.01);
   $("reasons").replaceChildren(...reasons.map(r => {
@@ -108,8 +108,10 @@ async function choose(c) {
     bar.style.width = 50 * Math.abs(r.effect) / max + "%";
     return el("div", {className: "reason"}, el("span", {textContent: r.text}), el("div", {className: "track"}, bar));
   }));
-  $("finance").disabled = !offer.approved; $("settle").disabled = true;
-  say("say", offer.approved ? "" : "Expected loss is higher than the fee, so there is no offer.");
+  $("finance").disabled = offer.decision !== "approve"; $("settle").disabled = true;
+  say("say", offer.decision === "decline" ? "The expected loss is higher than the fee, so there is no offer." :
+    offer.decision === "review" ? "The model sees little tax risk, but new companies are rarely on that list. With no contract in the last year there is no record to rely on." :
+    offer.limited_by_record ? "The advance is capped at the largest contract this supplier won in the last year." : "");
 }
 
 $("finance").onclick = async () => {

@@ -70,17 +70,29 @@ def test_missing_history_is_scored_not_crashed(fitted):
 def test_offer_shrinks_with_risk_and_stops_at_break_even():
     terms = Terms()
     be = terms.break_even
-    offers = [make_offer(p, 1_000_000, terms) for p in (0, be * 0.5, be * 0.9, be, 1)]
-    assert [o.grade for o in offers] == ["A", "B", "C", "D", "D"]
-    assert [o.advance for o in offers] == [700_000, 500_000, 300_000, 0, 0]
-    assert all(o.expected_profit > 0 for o in offers[:3])
+    offers = [make_offer(p, 1_000_000, 10**9, terms) for p in (0, be * 0.5, be * 0.9, be, 1)]
+    assert [o.decision for o in offers] == ["approve"] * 3 + ["decline"] * 2
+    assert [(o.grade, o.advance) for o in offers[:3]] == [("A", 700_000), ("B", 500_000), ("C", 300_000)]
+    assert all(o.expected_profit > 0 and not o.limited_by_record for o in offers[:3])
     assert expected_profit(be, 1_000_000, terms) == pytest.approx(0, abs=1e-6)
 
 
-@pytest.mark.parametrize("p, amount", [(-0.1, 100), (1.1, 100), (float("nan"), 100), (0.1, 0)])
-def test_offer_rejects_nonsense(p, amount):
+def test_a_newcomer_never_gets_an_automatic_offer_however_low_the_score():
+    offer = make_offer(0.0, 1_000_000, largest_past=0)
+    assert (offer.decision, offer.advance, offer.approved) == ("review", 0, False)
+
+
+def test_advance_never_exceeds_the_largest_past_contract():
+    offer = make_offer(0.0, 1_000_000, largest_past=50_000)
+    assert (offer.advance, offer.fee, offer.limited_by_record) == (50_000, 2_000, True)
+
+
+@pytest.mark.parametrize(
+    "p, amount, past", [(-0.1, 100, 1), (1.1, 100, 1), (float("nan"), 100, 1), (0.1, 0, 1), (0.1, 1, -1)]
+)
+def test_offer_rejects_nonsense(p, amount, past):
     with pytest.raises(ValueError):
-        make_offer(p, amount)
+        make_offer(p, amount, past)
 
 
 def test_metrics_on_cases_with_a_known_answer():

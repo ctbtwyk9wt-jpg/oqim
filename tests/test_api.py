@@ -32,10 +32,15 @@ def test_demo_contracts_use_known_features():
 
 
 def test_quote_explains_itself(client):
-    safe, risky = (client.get(f"/api/contracts/{c}/quote").json() for c in ("c1", "c5"))
-    assert safe["offer"]["probability"] < risky["offer"]["probability"]
-    assert safe["offer"]["approved"] and safe["reasons"][0]["text"]
+    quotes = {c: client.get(f"/api/contracts/{c}/quote").json() for c in ("c1", "c5")}
+    assert quotes["c1"]["offer"]["decision"] == "approve" and quotes["c1"]["reasons"][0]["text"]
     assert client.get("/api/contracts/nope/quote").status_code == 404
+
+
+def test_a_newcomer_cannot_be_financed_automatically(client):
+    assert client.get("/api/contracts/c5/quote").json()["offer"]["decision"] in ("review", "decline")
+    refused = client.post("/api/financings", json={"contract_id": "c5", "request_id": "newcomer"})
+    assert (refused.status_code, refused.json()["error"]) == (422, "FinancingError")
 
 
 def test_finance_settle_and_refuse_a_second_sale(client):

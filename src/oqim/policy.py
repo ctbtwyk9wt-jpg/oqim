@@ -31,25 +31,40 @@ class Terms:
 
 @dataclass(frozen=True)
 class Offer:
-    approved: bool
-    grade: str
+    decision: str  # "approve", "decline" or "review"
+    grade: str  # A, B, C when approved, otherwise "-"
     probability: float
-    advance: int  # tiyin
-    fee: int  # tiyin
-    expected_profit: int  # tiyin
+    advance: int = 0  # tiyin
+    fee: int = 0  # tiyin
+    expected_profit: int = 0  # tiyin
+    limited_by_record: bool = False
+
+    @property
+    def approved(self) -> bool:
+        return self.decision == "approve"
 
 
 def expected_profit(p: float, advance: float, terms: Terms) -> float:
     return advance * ((1 - p) * terms.fee - p * terms.loss_given_flag - terms.carry)
 
 
-def make_offer(p: float, contract_amount: int, terms: Terms | None = None) -> Offer:
-    """Grades A, B, C split the profitable range into thirds. Above break-even the answer is no."""
+def make_offer(p: float, contract_amount: int, largest_past: int, terms: Terms | None = None) -> Offer:
+    """``largest_past`` is the supplier's largest contract of the last year, 0 if there was none.
+
+    The model only knows about tax risk, and new companies are almost never on that list. Reading this
+    as "safe" would give the best terms to a company nobody has seen work. So the record decides
+    separately: no contract in a year means a person decides, and an advance is never larger than the
+    largest contract the supplier has already won.
+    """
     terms = terms or Terms()
-    if not 0 <= p <= 1 or contract_amount <= 0:
-        raise ValueError("p must be a probability and the contract amount positive")
+    if not 0 <= p <= 1 or contract_amount <= 0 or largest_past < 0:
+        raise ValueError("p must be a probability and the amounts must not be negative")
     if p >= terms.break_even:
-        return Offer(False, "D", p, 0, 0, 0)
+        return Offer("decline", "-", p)
+    if largest_past == 0:
+        return Offer("review", "-", p)
     tier = min(int(3 * p / terms.break_even), 2)
-    advance = int(contract_amount * terms.advance_rates[tier])
-    return Offer(True, "ABC"[tier], p, advance, round(advance * terms.fee), round(expected_profit(p, advance, terms)))
+    wanted = int(contract_amount * terms.advance_rates[tier])
+    advance = min(wanted, largest_past)
+    fee, profit = round(advance * terms.fee), round(expected_profit(p, advance, terms))
+    return Offer("approve", "ABC"[tier], p, advance, fee, profit, limited_by_record=advance < wanted)

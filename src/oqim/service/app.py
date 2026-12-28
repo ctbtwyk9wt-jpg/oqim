@@ -18,7 +18,7 @@ from oqim_ledger import InsufficientFunds
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, Field
 
-from oqim.features import FEATURE_NAMES
+from oqim.features import FEATURE_NAMES, largest_past_contract
 from oqim.policy import Offer, Terms, make_offer
 from oqim.risk import RiskModel
 from oqim.service.financing import BANK, FEES, AlreadyFinanced, Conflict, FinancingDesk, FinancingError
@@ -87,7 +87,8 @@ def create_app(model: RiskModel, dsn: str = DSN) -> FastAPI:
     def offer_for(c: Contract) -> tuple[Offer, list[dict]]:
         x = pd.DataFrame([c.features], columns=FEATURE_NAMES, dtype=float)
         reasons = [asdict(r) for r in model.explain(x, top=4)[0]]
-        return make_offer(float(model.predict(x)[0]), c.amount, TERMS), reasons
+        largest = round(largest_past_contract(x)[0] * 100)
+        return make_offer(float(model.predict(x)[0]), c.amount, largest, TERMS), reasons
 
     @app.get("/", include_in_schema=False)
     def page() -> FileResponse:
@@ -131,7 +132,7 @@ def create_app(model: RiskModel, dsn: str = DSN) -> FastAPI:
     def break_me(request: Request, d: Desk) -> dict:
         """Sell one new contract a thousand times at once, spelled in different ways."""
         lot, amount = uuid.uuid4().hex.upper(), 100_000_000_00
-        offer = make_offer(0.0, amount, TERMS)
+        offer = make_offer(0.0, amount, amount, TERMS)
         spellings = [lot, lot.lower(), "-".join(lot[i : i + 8] for i in range(0, 32, 8)), f" 00{lot} "]
         before = d.ledger.balance(BANK)
 

@@ -11,7 +11,7 @@ from oqim.service.financing import BANK, FEES, AlreadyFinanced, Conflict, Financ
 
 DSN = os.environ.get("OQIM_TEST_DSN", "postgresql://oqim:oqim@localhost:5432/oqim_test")
 AMOUNT = 100_000_000
-OFFER = make_offer(0.0, AMOUNT)  # advance 70%, fee 4% of the advance
+OFFER = make_offer(0.0, AMOUNT, AMOUNT)  # advance 70%, fee 4% of the advance
 LOT = ("99000000000001", "200000001")
 
 
@@ -80,10 +80,10 @@ def test_blank_identity_is_refused():
 
 def test_declined_offer_and_empty_bank_move_nothing(desk):
     with pytest.raises(FinancingError):
-        desk.finance(*LOT, AMOUNT, make_offer(0.9, AMOUNT), "r1")
+        desk.finance(*LOT, AMOUNT, make_offer(0.9, AMOUNT, AMOUNT), "r1")
     huge = 1_000 * AMOUNT
     with pytest.raises(Exception, match="overdraft"):
-        desk.finance(*LOT, huge, make_offer(0.0, huge), "r1")
+        desk.finance(*LOT, huge, make_offer(0.0, huge, huge), "r1")
     # The failed attempt must not leave the contract claimed.
     assert desk.finance(*LOT, AMOUNT, OFFER, "r1").advance == 70_000_000
 

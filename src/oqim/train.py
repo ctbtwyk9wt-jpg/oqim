@@ -25,7 +25,7 @@ from oqim.evaluate import (
     realised_profit,
     supplier_bootstrap,
 )
-from oqim.features import FEATURE_NAMES, build_features
+from oqim.features import FEATURE_NAMES, build_features, largest_past_contract
 from oqim.labels import REGISTRY_WAVE, TEST_WAVE, TRAIN_WAVE, Wave, label_deals, latest_per_supplier, split_suppliers
 from oqim.policy import Terms, make_offer
 from oqim.risk import PARAMS, ROUNDS, RiskModel, logistic_scores, rule_score
@@ -74,9 +74,22 @@ def evaluate(
 
     terms = Terms()
     amount = deals["price"][test].to_numpy()
-    offers = [make_offer(pi, max(1, round(a * 100)), terms) for pi, a in zip(updated, amount, strict=True)]
-    advance = np.array([o.advance / 100 for o in offers])
-    everyone = amount * terms.advance_rates[0]
+
+    curves = {k: profit_curve(yt, s, amount, terms) for k, s in scores.items()}
+
+    def outcome(largest_past: np.ndarray) -> dict:
+        offers = [
+            make_offer(q, max(1, round(a * 100)), round(big * 100), terms)
+            for q, a, big in zip(updated, amount, largest_past, strict=True)
+        ]
+        decision = np.array([o.decision for o in offers])
+        advance = np.array([o.advance / 100 for o in offers])
+        groups = {
+            d: {"share": float((decision == d).mean()), "flagged": float(yt[decision == d].mean())}
+            for d in ("approve", "review", "decline")
+            if (decision == d).any()
+        }
+        return groups | {"profit_uzs": float(realised_profit(yt, advance, terms).sum())}
 
     def summary(y: pd.Series, part: np.ndarray) -> dict:
         d = deals[part]
@@ -110,16 +123,14 @@ def evaluate(
         },
         "policy": {
             "terms": terms.__dict__ | {"break_even": terms.break_even},
-            "approved_share": float((advance > 0).mean()),
-            "flagged_share_among_approved": float(yt[advance > 0].mean()) if (advance > 0).any() else None,
-            "flagged_share_among_declined": float(yt[advance == 0].mean()) if (advance == 0).any() else None,
-            "profit_uzs": float(realised_profit(yt, advance, terms).sum()),
-            "profit_if_everyone_is_approved_uzs": float(realised_profit(yt, everyone, terms).sum()),
+            "model_alone": outcome(np.full(len(yt), 1e15)),
+            "model_and_track_record": outcome(largest_past_contract(x[test])),
+            "advance_to_everyone_profit_uzs": float(realised_profit(yt, amount * terms.advance_rates[0], terms).sum()),
+            "best_profit_at_a_flat_advance_uzs": {k: float(c["profit"].max()) for k, c in curves.items()},
         },
         "drift_psi": _ranked({c: drift(x[c][fit].to_numpy(), x[c][test].to_numpy()) for c in FEATURE_NAMES}),
         "importance_gain": _ranked(dict(zip(FEATURE_NAMES, model.booster.feature_importance("gain"), strict=True))),
     }
-    curves = {k: profit_curve(yt, s, amount, terms) for k, s in scores.items()}
     # The model that is shipped keeps the trees and takes the level of the newest wave.
     return model.recalibrate(x[test], yt), report, {"calibration": calibration_table(yt, updated), **curves}
 
@@ -205,8 +216,8 @@ def draw(report: dict, tables: dict[str, pd.DataFrame], folder: Path) -> None:
     plt.close(fig)
 
     fig, ax = _axes(
-        "Profit on the test period as more deals are approved, safest first",
-        "Share of deals approved, %",
+        "Profit on the test wave under illustrative terms, safest suppliers first",
+        "Share of suppliers approved, %",
         "Billion UZS",
     )
     for name in ("rule", "age", "model"):

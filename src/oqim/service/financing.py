@@ -85,7 +85,7 @@ class FinancingDesk:
         ``AlreadyFinanced``, even if a thousand of them arrive together.
         """
         if not offer.approved:
-            raise FinancingError("a declined contract cannot be financed")
+            raise FinancingError("only an approved offer can be financed")
         key = fingerprint(lot_number, customer_tin)
         with self.conn.transaction():
             # No check-then-insert: the unique index decides, and the losers wait for the winner.
