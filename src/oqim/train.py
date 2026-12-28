@@ -9,12 +9,14 @@ from pathlib import Path
 import matplotlib
 
 matplotlib.use("Agg")
+import lightgbm as lgb
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
 from oqim.data import load_deals
 from oqim.evaluate import (
+    auc_within,
     calibration_error,
     calibration_table,
     drift,
@@ -26,11 +28,11 @@ from oqim.evaluate import (
 from oqim.features import FEATURE_NAMES, build_features
 from oqim.labels import REGISTRY_WAVE, TEST_WAVE, TRAIN_WAVE, Wave, label_deals, latest_per_supplier, split_suppliers
 from oqim.policy import Terms, make_offer
-from oqim.risk import RiskModel, logistic_scores, rule_score
+from oqim.risk import PARAMS, ROUNDS, RiskModel, logistic_scores, rule_score
 
 INK, MUTED, GRID, BLUE, ORANGE, AQUA = "#191919", "#666666", "#e7e7e7", "#257de0", "#f47230", "#00b894"
-NAMES = {"model": "Oqim model", "logistic": "Logistic regression", "rule": "Hand-written rule"}
-COLORS = {"model": BLUE, "logistic": ORANGE, "rule": AQUA}
+NAMES = {"model": "Oqim model", "age": "Registration age alone", "rule": "Hand-written rule"}
+COLORS = {"model": BLUE, "age": ORANGE, "rule": AQUA}
 
 
 def evaluate(
@@ -57,6 +59,7 @@ def evaluate(
     scores = {
         "model": p,
         "logistic": logistic_scores(x[fit], y_fit, x[test]),
+        "age": x["tin_newness"][test].fillna(0).to_numpy(),
         "rule": rule_score(x[test]),
     }
     intervals = supplier_bootstrap(yt, scores, deals["supplier"][test].to_numpy(), rounds)
@@ -64,7 +67,7 @@ def evaluate(
     # The share of flagged suppliers differs between the waves, so the level of the probabilities is
     # expected to be off even if the order is right. Move the level on one half of the test suppliers
     # and judge it on the other, both ways: no supplier is judged with a level it helped to set.
-    half = split_suppliers(deals["supplier"][test], share=0.5, seed=1)
+    half = split_suppliers(deals["supplier"][test], share=0.5, salt="level")
     updated = np.empty_like(p)
     for judge in (half, ~half):
         updated[judge] = model.recalibrate(x[test][~judge], yt[~judge]).predict(x[test][judge])
@@ -96,6 +99,7 @@ def evaluate(
             k: {m: {"value": v, "ci95": intervals[k][m]} for m, v in ranking_metrics(yt, s).items()}
             for k, s in scores.items()
         },
+        "robustness": robustness(x, y_train, fit, deals["supplier"][known], deals["supplier"][test], test, yt, p),
         "calibration": {
             name: {
                 "predicted_rate": float(q.mean()),
@@ -118,6 +122,37 @@ def evaluate(
     curves = {k: profit_curve(yt, s, amount, terms) for k, s in scores.items()}
     # The model that is shipped keeps the trees and takes the level of the newest wave.
     return model.recalibrate(x[test], yt), report, {"calibration": calibration_table(yt, updated), **curves}
+
+
+def robustness(
+    x: pd.DataFrame,
+    y_train: pd.Series,
+    fit: np.ndarray,
+    trained_on: pd.Series,
+    supplier: pd.Series,
+    test: np.ndarray,
+    yt: np.ndarray,
+    p: np.ndarray,
+) -> dict:
+    """Ways in which a good AUC could be misleading, each with its own number."""
+    seen = supplier.isin(trained_on.unique()).to_numpy()
+    age_block = x["tin_newness"][test].fillna(-1).floordiv(1).to_numpy()  # about one million TINs
+    rng, chance = np.random.default_rng(0), []
+    for _ in range(5):
+        shuffled = lgb.train(PARAMS, lgb.Dataset(x[fit], rng.permutation(y_train[fit].to_numpy())), ROUNDS)
+        chance.append(ranking_metrics(yt, np.asarray(shuffled.predict(x[test])))["roc_auc"])
+
+    def part(mask: np.ndarray) -> dict:
+        flagged = int(yt[mask].sum())
+        auc = ranking_metrics(yt[mask], p[mask])["roc_auc"] if 0 < flagged < mask.sum() else None
+        return {"suppliers": int(mask.sum()), "flagged": flagged, "roc_auc": auc}
+
+    return {
+        "suppliers_never_seen_in_training": part(~seen),
+        "suppliers_seen_in_training": part(seen),
+        "roc_auc_among_companies_of_the_same_age": auc_within(yt, p, age_block),
+        "roc_auc_with_shuffled_training_labels": float(np.mean(chance)),
+    }
 
 
 def registry_check(model: RiskModel, deals: pd.DataFrame, registry: pd.DataFrame, wave: Wave = REGISTRY_WAVE) -> dict:
@@ -174,7 +209,7 @@ def draw(report: dict, tables: dict[str, pd.DataFrame], folder: Path) -> None:
         "Share of deals approved, %",
         "Billion UZS",
     )
-    for name in ("rule", "logistic", "model"):
+    for name in ("rule", "age", "model"):
         c = tables[name]
         ax.plot(c.approved * 100, c.profit / 1e9, color=COLORS[name], linewidth=2, label=NAMES[name])
     ax.axhline(0, color="#c2c2c2", linewidth=1)
@@ -202,7 +237,7 @@ def main() -> None:
     reports.mkdir(parents=True, exist_ok=True)
     (reports / "metrics.json").write_text(json.dumps(report, indent=2) + "\n")
     draw(report, tables, reports)
-    print(json.dumps({k: report[k] for k in ("sets", "ranking", "calibration", "policy")}, indent=2))
+    print(json.dumps({k: report[k] for k in report if k not in ("drift_psi", "importance_gain")}, indent=2))
 
 
 if __name__ == "__main__":

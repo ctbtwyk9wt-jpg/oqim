@@ -6,6 +6,7 @@ winning contracts and were not flagged yet, freeze what was known, and see whom 
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass
 
 import numpy as np
@@ -43,8 +44,15 @@ def latest_per_supplier(deals: pd.DataFrame, mask: pd.Series) -> np.ndarray:
     return (mask & ~deals["supplier"].where(mask).duplicated(keep="last")).to_numpy()
 
 
-def split_suppliers(supplier: pd.Series, share: float = 0.25, seed: int = 0) -> np.ndarray:
-    """True for the deals of a random ``share`` of suppliers. A supplier is never on both sides."""
-    unique = np.sort(supplier.unique().astype(str))
-    held_out = np.random.default_rng(seed).permutation(unique)[: round(len(unique) * share)]
-    return supplier.isin(held_out).to_numpy()
+def split_suppliers(supplier: pd.Series, share: float = 0.25, salt: str = "split") -> np.ndarray:
+    """True for the deals of a pseudo-random ``share`` of suppliers.
+
+    The side depends only on the supplier's key, so a supplier is never on both sides and downloading
+    more deals does not reshuffle the ones already there.
+    """
+
+    def position(key: str) -> float:
+        return int.from_bytes(hashlib.sha256(f"{salt}|{key}".encode()).digest()[:8]) / 2**64
+
+    sides = {key: position(key) < share for key in supplier.unique()}
+    return supplier.map(sides).to_numpy(bool)

@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from oqim.evaluate import calibration_error, drift, profit_curve, recall_at, supplier_bootstrap
+from oqim.evaluate import auc_within, calibration_error, drift, profit_curve, recall_at, supplier_bootstrap
 from oqim.features import FEATURES, build_features
 from oqim.policy import Terms, expected_profit, make_offer
 from oqim.risk import RiskModel
@@ -101,3 +101,11 @@ def test_bootstrap_resamples_whole_suppliers():
     by_supplier = supplier_bootstrap(y, {"m": s}, supplier, rounds=60)["m"]["roc_auc"]
     by_deal = supplier_bootstrap(y, {"m": s}, np.arange(len(y)), rounds=60)["m"]["roc_auc"]
     assert by_supplier[1] - by_supplier[0] > 2 * (by_deal[1] - by_deal[0])
+
+
+def test_auc_within_groups_ignores_what_the_group_alone_explains():
+    rng = np.random.default_rng(0)
+    group = rng.integers(0, 5, 4_000)
+    y = (rng.random(4_000) < group / 5).astype(float)
+    assert auc_within(y, group.astype(float), group) == 0.5  # the score is only the group
+    assert auc_within(y, y, group) == 1.0

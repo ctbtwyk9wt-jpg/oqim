@@ -24,6 +24,17 @@ def ranking_metrics(y: np.ndarray, score: np.ndarray) -> dict[str, float]:
     }
 
 
+def auc_within(y: np.ndarray, score: np.ndarray, group: np.ndarray) -> float:
+    """ROC AUC that only compares pairs from the same group, so the group itself earns nothing."""
+    won = pairs = 0.0
+    for idx in pd.Series(np.arange(len(y))).groupby(group).indices.values():
+        n = y[idx].sum() * (1 - y[idx]).sum()
+        if n:
+            won += roc_auc_score(y[idx], score[idx]) * n
+            pairs += n
+    return float(won / pairs) if pairs else float("nan")
+
+
 def supplier_bootstrap(
     y: np.ndarray, scores: dict[str, np.ndarray], supplier: np.ndarray, rounds: int = 300, seed: int = 0
 ) -> dict[str, dict[str, tuple[float, float]]]:

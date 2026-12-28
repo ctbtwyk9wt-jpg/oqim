@@ -105,7 +105,8 @@ def test_one_row_per_supplier_and_no_supplier_on_both_sides(deals):
     assert (deals[last].set_index("supplier").ts.reindex(expected.index) == expected).all()
     held = split_suppliers(deals["supplier"])
     assert not set(deals.supplier[held]) & set(deals.supplier[~held])
-    assert held.sum() > 0
+    assert 0.1 < held.mean() < 0.5
+    np.testing.assert_array_equal(split_suppliers(deals["supplier"][:500]), held[:500])
 
 
 def test_feature_table_is_complete(deals):
