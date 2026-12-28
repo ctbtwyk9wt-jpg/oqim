@@ -24,7 +24,7 @@ from oqim.evaluate import (
     supplier_bootstrap,
 )
 from oqim.features import FEATURE_NAMES, build_features
-from oqim.labels import TEST_WAVE, TRAIN_WAVE, Wave, label_deals, latest_per_supplier, split_suppliers
+from oqim.labels import REGISTRY_WAVE, TEST_WAVE, TRAIN_WAVE, Wave, label_deals, latest_per_supplier, split_suppliers
 from oqim.policy import Terms, make_offer
 from oqim.risk import RiskModel, logistic_scores, rule_score
 
@@ -120,6 +120,22 @@ def evaluate(
     return model.recalibrate(x[test], yt), report, {"calibration": calibration_table(yt, updated), **curves}
 
 
+def registry_check(model: RiskModel, deals: pd.DataFrame, registry: pd.DataFrame, wave: Wave = REGISTRY_WAVE) -> dict:
+    """Does the score say anything about companies later put on the registry of dishonest suppliers?
+
+    The registry is court-confirmed but tiny, and the model has never seen it. This is a question asked
+    once, not a target to tune for.
+    """
+    y = label_deals(deals, registry, wave)
+    last = latest_per_supplier(deals, y.notna())
+    yt, score = y[last].to_numpy(), model.predict(build_features(deals)[last])
+    result = {"suppliers": len(yt), "listed_later": int(yt.sum())}
+    if yt.sum() >= 5:
+        ci = supplier_bootstrap(yt, {"m": score}, deals["supplier"][last].to_numpy())["m"]["roc_auc"]
+        result["roc_auc"] = {"value": ranking_metrics(yt, score)["roc_auc"], "ci95": ci}
+    return result
+
+
 def _ranked(values: dict[str, float]) -> dict[str, float]:
     return {k: round(float(v), 3) for k, v in sorted(values.items(), key=lambda kv: -kv[1])}
 
@@ -172,10 +188,15 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--deals", type=Path, default=Path("data/raw/deals_pages.jsonl"))
     ap.add_argument("--flags", type=Path, default=Path("data/raw/tax_risk.csv"))
+    ap.add_argument("--registry", type=Path, default=Path("data/raw/registry.csv"))
     ap.add_argument("--out", type=Path, default=Path("."))
     args = ap.parse_args()
-    flags = pd.read_csv(args.flags, dtype={"supplier": str}, parse_dates=["flagged_on"])
-    model, report, tables = evaluate(load_deals(args.deals), flags)
+    flags, registry = (
+        pd.read_csv(path, dtype={"supplier": str}, parse_dates=["flagged_on"]) for path in (args.flags, args.registry)
+    )
+    deals = load_deals(args.deals)
+    model, report, tables = evaluate(deals, flags)
+    report["dishonest_supplier_registry"] = registry_check(model, deals, registry)
     model.save(args.out / "artifacts" / "model")
     reports = args.out / "reports"
     reports.mkdir(parents=True, exist_ok=True)
