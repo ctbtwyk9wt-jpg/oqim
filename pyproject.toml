@@ -1,0 +1,38 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "oqim"
+version = "0.1.0"
+description = "Advances on state contracts in Uzbekistan, priced by supplier performance risk."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.12"
+dependencies = [
+    "numpy>=2",
+    "pandas>=2.2",
+    "scikit-learn>=1.10",
+    "lightgbm>=4.5",
+    "matplotlib>=3.9",
+    "fastapi>=0.115",
+    "uvicorn>=0.32",
+    "psycopg[binary,pool]>=3.2",
+    "oqim-ledger @ git+https://github.com/ctbtwyk9wt-jpg/oqim-ledger@main",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "httpx>=0.28", "ruff>=0.8"]
+
+[tool.hatch.metadata]
+allow-direct-references = true
+
+[tool.ruff]
+line-length = 120
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
+ignore = ["RUF001", "RUF002", "RUF003"] # Uzbek and Russian text is intentional
+
+[tool.pytest.ini_options]
+addopts = "-q"
+testpaths = ["tests"]
